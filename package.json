@@ -1,0 +1,18 @@
+{
+  "name": "elmu-mock-exam-manager",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test tests/logic.test.mjs"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.121.0",
+    "preact": "^11.3.0",
+    "pretendard": "^1.3.9"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

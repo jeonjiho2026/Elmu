@@ -1,0 +1,286 @@
+import { render } from 'preact';
+import { useEffect, useMemo, useReducer, useRef, useState } from 'preact/hooks';
+import { CloudStore, DemoStore } from './lib/store.js';
+import { ExamSession } from './lib/sync.js';
+import { DEFAULT_SETTINGS, todayISO, uid } from './lib/model.js';
+import { Icon, Modal } from './ui/common.jsx';
+import { AuthScreen, Staff } from './ui/Auth.jsx';
+import { ExamList } from './ui/ExamList.jsx';
+import { Workspace } from './ui/Workspace.jsx';
+import { Students } from './ui/Students.jsx';
+import { Settings } from './ui/Settings.jsx';
+
+const MODE_KEY = 'elmu-mode';
+const readMode = () => { try { return localStorage.getItem(MODE_KEY); } catch { return null; } };
+const writeMode = (v) => {
+  try { if (v) localStorage.setItem(MODE_KEY, v); else localStorage.removeItem(MODE_KEY); } catch { /* 무시 */ }
+};
+
+function useHashRoute() {
+  const [hash, setHash] = useState(location.hash);
+  useEffect(() => {
+    const on = () => { setHash(location.hash); window.scrollTo(0, 0); };
+    window.addEventListener('hashchange', on);
+    return () => window.removeEventListener('hashchange', on);
+  }, []);
+  return hash.replace(/^#\/?/, '').split('/');
+}
+
+function Shell({ store, onExit }) {
+  const [, bump] = useReducer((n) => n + 1, 0);
+  const data = useRef({ students: [], exams: [], settings: DEFAULT_SETTINGS });
+  const sessions = useRef(new Map());
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [toast, setToast] = useState(null);
+  const [dialog, setDialog] = useState(null);
+  const [page, id, tab] = useHashRoute();
+
+  const notify = (message) => setToast({ message, key: Date.now() });
+  useEffect(() => {
+    if (!toast) return undefined;
+    const t = setTimeout(() => setToast(null), 5000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  const load = async () => {
+    const [students, exams, settings] = await Promise.all([store.listStudents(), store.listExams(), store.getSettings()]);
+    data.current = { students, exams, settings };
+    // 편집 중이 아닌 회차는 최신 내용으로 교체
+    for (const [examId, s] of sessions.current) {
+      const fresh = exams.find((e) => e.id === examId);
+      if (s.dirty || s.inflight) continue;
+      if (!fresh) sessions.current.delete(examId);
+      else if (fresh.version !== s.exam.version) s.replace(fresh);
+    }
+    bump();
+  };
+
+  const start = () => {
+    setLoading(true);
+    setLoadError('');
+    load().catch((e) => setLoadError(e.message)).finally(() => setLoading(false));
+  };
+  useEffect(start, [store]);
+
+  useEffect(() => {
+    let last = Date.now();
+    const flushAll = () => { for (const s of sessions.current.values()) s.flush(); };
+    const onVisible = () => {
+      if (document.visibilityState === 'hidden') flushAll();
+      else if (Date.now() - last > 15000) { last = Date.now(); load().catch(() => {}); }
+    };
+    const onLeave = (e) => {
+      if ([...sessions.current.values()].some((s) => s.dirty)) {
+        flushAll();
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('beforeunload', onLeave);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('beforeunload', onLeave);
+    };
+  }, [store]);
+
+  const app = useMemo(() => {
+    const d = () => data.current;
+    const guard = async (fn) => {
+      try { return await fn(); }
+      catch (e) { notify(`저장하지 못했습니다: ${e.message}`); return null; }
+      finally { bump(); }
+    };
+    const api = {
+      store,
+      toast: notify,
+      go: (path) => { location.hash = path; },
+      ask: (options) => new Promise((resolve) => setDialog({ ...options, resolve })),
+      exams: () => d().exams
+        .map((e) => sessions.current.get(e.id)?.exam ?? e)
+        .sort((a, b) => b.exam_date.localeCompare(a.exam_date)),
+      session(examId) {
+        let s = sessions.current.get(examId);
+        if (!s) {
+          const exam = d().exams.find((e) => e.id === examId);
+          if (!exam) return null;
+          s = new ExamSession(store, exam, { onChange: bump });
+          sessions.current.set(examId, s);
+        }
+        return s;
+      },
+      reloadExam: (examId) => guard(async () => {
+        const fresh = await store.getExam(examId);
+        if (!fresh) {
+          sessions.current.delete(examId);
+          d().exams = d().exams.filter((e) => e.id !== examId);
+        } else api.session(examId).replace(fresh);
+      }),
+      createExam: (exam) => guard(async () => {
+        const made = await store.createExam(exam);
+        d().exams = [made, ...d().exams];
+        return made;
+      }),
+      deleteExam: (examId) => guard(async () => {
+        await store.deleteExam(examId);
+        sessions.current.delete(examId);
+        d().exams = d().exams.filter((e) => e.id !== examId);
+      }),
+      addStudents: (list) => guard(async () => {
+        const made = await store.addStudents(list);
+        d().students = [...d().students, ...made].sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+        return made;
+      }),
+      updateStudent: (sid, patch, { skipExam } = {}) => guard(async () => {
+        const row = await store.updateStudent(sid, patch);
+        d().students = d().students.map((s) => (s.id === sid ? row : s));
+        // 신상정보는 앞으로 있을 모의고사에도 반영
+        const info = Object.fromEntries(['name', 'grade', 'gender', 'school'].filter((k) => k in patch).map((k) => [k, row[k]]));
+        if (Object.keys(info).length) {
+          for (const exam of api.exams()) {
+            if (exam.id === skipExam || exam.exam_date < todayISO()) continue;
+            const p = exam.data.participants.find((q) => q.sid === sid);
+            if (!p || Object.entries(info).every(([k, v]) => p[k] === v)) continue;
+            api.session(exam.id).edit((s) => ({
+              data: { ...s.data, participants: s.data.participants.map((q) => (q.sid === sid ? { ...q, ...info } : q)) },
+            }));
+          }
+        }
+        return row;
+      }),
+      deleteStudents: (ids) => guard(async () => {
+        await store.deleteStudents(ids);
+        d().students = d().students.filter((s) => !ids.includes(s.id));
+      }),
+      saveSettings: (settings) => guard(async () => {
+        d().settings = settings;
+        bump();
+        await store.saveSettings(settings);
+      }),
+      restore: (payload) => guard(async () => {
+        const key = (s) => `${s.name}|${s.school}|${s.phone}|${s.gender}`;
+        const have = new Map(d().students.map((s) => [s.id, s.id]));
+        const byKey = new Map(d().students.map((s) => [key(s), s.id]));
+        const idMap = new Map();
+        const fresh = [];
+        for (const s of payload.students) {
+          const found = have.get(s.id) || byKey.get(key(s));
+          if (found) idMap.set(s.id, found);
+          else fresh.push(s);
+        }
+        const made = await store.addStudents(fresh.map(({ id: _, ...s }) => s));
+        fresh.forEach((s, i) => idMap.set(s.id, made[i].id));
+        let count = 0;
+        const seen = new Set(d().exams.map((e) => `${e.exam_date}|${e.title}`));
+        for (const e of payload.exams) {
+          if (seen.has(`${e.exam_date}|${e.title}`)) continue;
+          const participants = e.data.participants.map((p) => ({ ...p, sid: idMap.get(p.sid) || p.sid || uid() }));
+          await store.createExam({ title: e.title, exam_date: e.exam_date, data: { ...e.data, participants } });
+          count += 1;
+        }
+        await store.saveSettings({ ...d().settings, ...payload.settings });
+        await load();
+        notify(`학생 ${made.length}명, 모의고사 ${count}회를 가져왔습니다.`);
+      }),
+    };
+    return api;
+  }, [store]);
+
+  // 화면은 항상 최신 값을 읽습니다
+  const view = Object.create(app);
+  view.students = data.current.students;
+  view.settings = data.current.settings;
+
+  const nav = page === 'students' ? 'students' : page === 'settings' ? 'settings' : 'exams';
+  const answer = (value) => { dialog.resolve(value); setDialog(null); };
+
+  return (
+    <div class="shell">
+      <aside class="rail">
+        <a class="brand" href="#/exams"><Staff height={28} /><span><b>ELMU</b><small>모의고사 관리</small></span></a>
+        <nav aria-label="주 메뉴">
+          {[['exams', '모의고사', 'exams'], ['students', '학생 명부', 'students'], ['settings', '설정', 'settings']].map(([to, label, icon]) => (
+            <a href={`#/${to}`} class={nav === to ? 'on' : ''} aria-current={nav === to ? 'page' : undefined}><Icon name={icon} size={20} />{label}</a>
+          ))}
+        </nav>
+        <div class="rail-foot">
+          <span class={`mode ${store.mode}`}>{store.mode === 'demo' ? '체험 모드' : '학원 계정'}</span>
+          <button class="link" onClick={onExit}><Icon name="logout" size={15} />{store.mode === 'demo' ? '체험 끝내기' : '로그아웃'}</button>
+        </div>
+      </aside>
+
+      <main>
+        {store.mode === 'demo' && <p class="demo-bar">체험 모드입니다. 학생은 모두 가상이며 저장은 이 기기에만 됩니다.</p>}
+        {loading ? <div class="page"><div class="empty"><p>불러오는 중…</p></div></div>
+          : loadError ? (
+            <div class="page"><div class="empty">
+              <p><b>데이터를 불러오지 못했습니다.</b></p><p>{loadError}</p>
+              <button class="btn primary" onClick={start}>다시 시도</button>
+            </div></div>
+          )
+          : page === 'exam' ? <Workspace app={view} id={id} tab={tab} />
+          : page === 'students' ? <Students app={view} />
+          : page === 'settings' ? <Settings app={view} />
+          : <ExamList app={view} />}
+      </main>
+
+      {dialog && (
+        <Modal title={dialog.title} onClose={() => answer(false)} footer={
+          <>
+            <button class="btn" onClick={() => answer(false)}>취소</button>
+            <button class={`btn ${dialog.danger ? 'danger' : 'primary'}`} onClick={() => answer(true)}>{dialog.confirm}</button>
+          </>
+        }><p>{dialog.body}</p></Modal>
+      )}
+      <div class="toast-zone" aria-live="polite">{toast && <div class="toast" key={toast.key}>{toast.message}</div>}</div>
+    </div>
+  );
+}
+
+function App() {
+  const [state, setState] = useState({ phase: 'boot' });
+  const cloud = useRef(null);
+  const getCloud = () => (cloud.current ||= new CloudStore());
+
+  const check = async () => {
+    if (readMode() === 'demo') { setState({ phase: 'app', store: new DemoStore() }); return; }
+    const store = getCloud();
+    try {
+      if (!(await store.user())) setState({ phase: 'auth' });
+      else if (!(await store.isStaff())) setState({ phase: 'code' });
+      else setState({ phase: 'app', store });
+    } catch (e) {
+      setState({ phase: 'offline', message: e.message });
+    }
+  };
+  useEffect(() => { check(); }, []);
+
+  const exit = async () => {
+    if (state.store?.mode === 'demo') writeMode(null);
+    else await getCloud().signOut().catch(() => {});
+    location.hash = '';
+    await check();
+  };
+
+  if (state.phase === 'boot') return null;
+  if (state.phase === 'app') return <Shell key={state.store.mode} store={state.store} onExit={exit} />;
+  if (state.phase === 'offline') {
+    return (
+      <main class="auth"><div class="auth-card">
+        <Staff height={52} />
+        <h1>연결하지 못했습니다</h1>
+        <p>인터넷 연결을 확인한 뒤 다시 시도하세요.</p>
+        <p class="hint">{state.message}</p>
+        <button class="btn primary big" onClick={check}>다시 시도</button>
+        <button class="link" onClick={() => { writeMode('demo'); check(); }}>가상 데이터로 둘러보기</button>
+      </div></main>
+    );
+  }
+  return (
+    <AuthScreen store={getCloud()} needsCode={state.phase === 'code'} onDone={check}
+      onDemo={() => { writeMode('demo'); check(); }} />
+  );
+}
+
+render(<App />, document.getElementById('app'));
