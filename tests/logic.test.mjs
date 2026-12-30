@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as m from '../src/lib/model.js';
 import { autoArrange, moveToSeat, parseSeat, mixedDesks, capacity } from '../src/lib/seating.js';
-import { buildSheet, toSVG } from '../src/lib/sheet.js';
+import { buildSheet, toSVG, SCHEDULE_GAP } from '../src/lib/sheet.js';
 import { buildPdf } from '../src/lib/pdf.js';
 import { ExamSession } from '../src/lib/sync.js';
 
@@ -259,4 +259,41 @@ test('섞어 앉기·무작위에서도 남녀 짝 피하기가 동작한다', (
       assert.equal(new Set(seats(r.participants)).size, 16);
     }
   }
+});
+
+test('출력 형식: 과목 (그룹명/시간/장소), 분홍 장소 제목 없음, 도면과 넓은 간격', () => {
+  const data = exam(8, () => ({ listeningGroups: ['초급'] }));
+  data.listening[0].time = '5:00';
+  data.piano[1].time = '7:00';
+  const items = buildSheet({ title: 't', exam_date: '2026-12-13', data }, settings)[0];
+  const texts = items.filter((i) => i.t === 'text').map((i) => i.text);
+  assert.ok(texts.includes('청음 (초급/5:00/B) :'), texts.join('|'));
+  assert.ok(texts.includes('피아노 (B/7:00/지하) :'));
+  assert.ok(!texts.includes('B ') && !texts.includes('지하'));
+  assert.equal(texts.filter((t) => t === 'B').length, 1); // 도면의 방 이름만
+  const planBottom = Math.max(...items.filter((i) => i.t === 'rect').map((i) => i.y + i.h));
+  const firstRow = items.find((i) => i.t === 'text' && i.text.startsWith('청음'));
+  assert.ok(firstRow.y - planBottom >= SCHEDULE_GAP.max, `gap=${firstRow.y - planBottom}`);
+});
+
+test('기본 방은 모든 그룹에 적히고, 불러오기에서는 따로 적은 방만 유지', () => {
+  let src = m.newExamData();
+  src = m.setDefaultRoom(src, 'listening', 'C');
+  src = m.setDefaultRoom(src, 'piano', 'B');
+  assert.ok(src.listening.every((s) => s.room === 'C'));
+  assert.ok(src.piano.every((s) => s.place === 'B'));
+  src.listening[0].room = 'E';
+  src.piano[0].place = 'F';
+  const now = { ...settings, listeningRoom: 'D', pianoPlace: 'G' };
+  const { data } = m.copyExamData(src, [], { schedule: true }, now);
+  assert.deepEqual(data.listening.map((s) => s.room), ['E', 'D', 'D']);
+  assert.deepEqual(data.piano.map((s) => s.place), ['F', 'G', 'G', 'G']);
+  assert.equal(data.listeningRoom, 'D');
+
+  // 예전 버전에서 만든 모의고사(조에 방이 없음)
+  const old = m.newExamData();
+  delete old.listeningRoom;
+  for (const s of old.piano) delete s.place;
+  assert.equal(m.slotPlace(old, old.piano[0]), '지하');
+  assert.ok(m.copyExamData(old, [], { schedule: true }, now).data.piano.every((s) => s.place === 'G'));
 });

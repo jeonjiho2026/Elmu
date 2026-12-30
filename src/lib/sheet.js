@@ -4,15 +4,18 @@
 import { PLAN, ROOM_RECTS, WALLS, deskRect } from './plan.js';
 import {
   DESK_COUNT, ROOMS, listeningMembers, pianoMembers, shortDate, weekday, seatLabel,
+  sessionLabel, slotPlace,
 } from './model.js';
 
 export const PAGE = { w: 1000, h: 1414 };
 export const FONT = "'Pretendard Variable', Pretendard, 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif";
 
+// 도면과 시간표 사이 간격 (A4 기준 130 ≈ 27mm). 시간표가 길면 min 까지 좁힙니다
+export const SCHEDULE_GAP = { min: 40, max: 130 };
+
 const INK = '#171a2b';
 const LINE = '#2b2f3f';
 const SOFT = '#6b7085';
-const PINK = '#d81b73';
 const DOTS = ['#1d8a63', '#e0447e'];
 
 export function estimateText(text, size) {
@@ -132,12 +135,12 @@ function scheduleBlocks(p, data, opts, k) {
   const size = 22 * k;
   const lh = 36 * k;
   const listeningRows = data.listening.map((s) => ({
-    label: `* 청음 (${[s.group, s.time || '      ', s.room || '    '].join(' / ')}) :`,
+    label: `${sessionLabel('청음', s.group, s.time, s.room)} :`,
     names: listeningMembers(data, s).map((q) => q.name),
     note: s.note,
   }));
   const pianoRows = data.piano.map((s) => ({
-    label: `* 피아노 ${s.name} (${s.time ? ` ${s.time} ` : '          '}) :`,
+    label: `${sessionLabel('피아노', s.name, s.time, slotPlace(data, s))} :`,
     names: pianoMembers(data, s).map((q) => (opts.showUniv && q.pianoGroup ? `${q.name}(${q.pianoGroup})` : q.name)),
     note: '',
   }));
@@ -163,22 +166,11 @@ function scheduleBlocks(p, data, opts, k) {
       },
     };
   };
-  const head = (text) => ({
-    h: 44 * k,
-    keepWithNext: true,
-    draw(y) { p.text(68, y + 32 * k, text, { size: 30 * k, weight: 800, color: PINK }); },
-  });
   const gap = (h) => ({ h: h * k, draw() {} });
 
-  const blocks = [];
-  const roomNames = [...new Set(data.listening.map((s) => s.room).filter(Boolean))];
-  if (listeningRows.length) {
-    if (roomNames.length === 1) blocks.push(head(roomNames[0]));
-    blocks.push(...listeningRows.map(rowBlock));
-  }
+  const blocks = listeningRows.map(rowBlock);
   if (pianoRows.length) {
-    blocks.push(gap(18));
-    if (data.pianoPlace) blocks.push(head(data.pianoPlace));
+    if (blocks.length) blocks.push(gap(34));
     blocks.push(...pianoRows.map(rowBlock));
   }
   if (data.notice?.trim()) {
@@ -260,11 +252,13 @@ export function buildSheet(exam, settings, opts = {}, measure = estimateText) {
   header(first, exam, settings, o);
   const planBottom = drawPlan(first, data, o, 96);
 
-  const startY = planBottom + 30;
-  const avail = PAGE.h - 36 - startY;
+  const bottom = PAGE.h - 36;
   let k = 1;
   let blocks = scheduleBlocks(first, data, o, k);
   const total = () => blocks.reduce((n, b) => n + b.h, 0);
+  const gap = Math.max(SCHEDULE_GAP.min, Math.min(SCHEDULE_GAP.max, bottom - planBottom - total()));
+  const startY = planBottom + gap;
+  const avail = bottom - startY;
   // 여백이 남으면 키우고(최대 1.2배), 넘치면 줄입니다
   while (total() < avail * 0.9 && k < 1.2) {
     const next = scheduleBlocks(first, data, o, k + 0.05);
@@ -281,9 +275,8 @@ export function buildSheet(exam, settings, opts = {}, measure = estimateText) {
   let target = first;
   let y = startY;
   let limit = PAGE.h - 30;
-  blocks.forEach((b, i) => {
-    const need = b.h + (b.keepWithNext ? blocks[i + 1]?.h || 0 : 0);
-    if (y + need > limit) {
+  blocks.forEach((b) => {
+    if (y + b.h > limit) {
       const np = painter(measure);
       pages.push(np.items);
       target = np;

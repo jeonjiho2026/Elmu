@@ -94,12 +94,13 @@ export function newExamData(settings = DEFAULT_SETTINGS) {
   return {
     v: 1,
     placeName: settings.placeName,
+    listeningRoom: settings.listeningRoom,
     pianoPlace: settings.pianoPlace,
     participants: [],
     listening: settings.listeningGroups.slice(0, 3).map((group) => ({
       id: uid(), group, time: '', room: settings.listeningRoom, note: '',
     })),
-    piano: ['A', 'B', 'C', 'D'].map((name) => ({ id: uid(), name, time: '' })),
+    piano: ['A', 'B', 'C', 'D'].map((name) => ({ id: uid(), name, time: '', place: settings.pianoPlace })),
     rooms: defaultRooms(),
     seating: { ...DEFAULT_SEATING },
     notice: '',
@@ -151,13 +152,18 @@ export function copyExamData(source, students, copy, settings = DEFAULT_SETTINGS
   const slotIds = new Map();
 
   if (copy.schedule) {
-    base.listening = src.listening.map((s) => ({ ...s, id: uid() }));
+    // 그때의 기본 방을 쓰던 그룹은 지금 기본 방으로, 따로 적은 방은 그대로
+    const oldRoom = src.listeningRoom ?? DEFAULT_SETTINGS.listeningRoom;
+    const oldPlace = src.pianoPlace ?? DEFAULT_SETTINGS.pianoPlace;
+    base.listening = src.listening.map((s) => ({
+      ...s, id: uid(), room: s.room === oldRoom ? settings.listeningRoom : s.room,
+    }));
     base.piano = src.piano.map((s) => {
       const id = uid();
       slotIds.set(s.id, id);
-      return { ...s, id };
+      const place = s.place ?? oldPlace;
+      return { ...s, id, place: place === oldPlace ? settings.pianoPlace : place };
     });
-    base.pianoPlace = src.pianoPlace ?? base.pianoPlace;
     base.notice = src.notice || '';
   }
   base.placeName = src.placeName || base.placeName;
@@ -239,6 +245,19 @@ export function nextGrade(grade, grades = DEFAULT_SETTINGS.grades) {
 }
 
 /* ---------- 시간표 ---------- */
+
+export const slotPlace = (data, slot) => slot.place ?? data.pianoPlace ?? '';
+
+/** 출력 형식: 과목 (그룹명/시간/장소) */
+export const sessionLabel = (subject, name, time, place) =>
+  `${subject} (${name}/${time || '      '}/${place || '    '})`;
+
+/** 기본 방을 정하면 그 과목의 모든 그룹에 적어 넣습니다. kind = 'listening' | 'piano' */
+export function setDefaultRoom(data, kind, room) {
+  return kind === 'listening'
+    ? { ...data, listeningRoom: room, listening: data.listening.map((s) => ({ ...s, room })) }
+    : { ...data, pianoPlace: room, piano: data.piano.map((s) => ({ ...s, place: room })) };
+}
 
 export function listeningMembers(data, session) {
   return data.participants.filter((p) => p.listening.includes(session.group));
@@ -330,7 +349,7 @@ export function autoAssignPiano(data, opts, settings = DEFAULT_SETTINGS) {
     let time = '';
     if (lastMin != null) time = formatTime(lastMin + interval);
     else if (startMin != null) time = formatTime(startMin + next.piano.length * interval);
-    const slot = { id: uid(), name: slotName(next.piano.length), time };
+    const slot = { id: uid(), name: slotName(next.piano.length), time, place: next.pianoPlace ?? '' };
     next.piano.push(slot);
     return slot;
   };
@@ -387,19 +406,17 @@ export function seatLabel(seat) {
 export function examText(exam) {
   const { data } = exam;
   const lines = [`[ELMU] ${exam.title} (${shortDate(exam.exam_date)} ${weekday(exam.exam_date)})`, ''];
-  lines.push('■ 청음');
   for (const s of data.listening) {
     const m = listeningMembers(data, s);
     if (!m.length) continue;
-    const meta = [s.time, s.room && `${s.room}방`].filter(Boolean).join(', ');
-    lines.push(`· ${s.group}${meta ? ` (${meta})` : ''}: ${m.map((p) => p.name).join(', ')}`);
+    lines.push(`${sessionLabel('청음', s.group, s.time, s.room)} : ${m.map((p) => p.name).join(', ')}`);
     if (s.note) lines.push(`   ${s.note}`);
   }
-  lines.push('', `■ 피아노${data.pianoPlace ? ` (${data.pianoPlace})` : ''}`);
+  lines.push('');
   for (const s of data.piano) {
     const m = pianoMembers(data, s);
     if (!m.length) continue;
-    lines.push(`· ${s.name}조${s.time ? ` ${s.time}` : ''}: ${m.map((p) => p.name).join(', ')}`);
+    lines.push(`${sessionLabel('피아노', s.name, s.time, slotPlace(data, s))} : ${m.map((p) => p.name).join(', ')}`);
   }
   const bySeat = new Map();
   for (const p of data.participants) {

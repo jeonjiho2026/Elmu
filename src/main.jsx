@@ -2,7 +2,7 @@ import { render } from 'preact';
 import { useEffect, useMemo, useReducer, useRef, useState } from 'preact/hooks';
 import { CloudStore, DemoStore } from './lib/store.js';
 import { ExamSession } from './lib/sync.js';
-import { DEFAULT_SETTINGS, todayISO, uid } from './lib/model.js';
+import { DEFAULT_SETTINGS, setDefaultRoom, todayISO, uid } from './lib/model.js';
 import { Icon, Modal } from './ui/common.jsx';
 import { AuthScreen, Staff } from './ui/Auth.jsx';
 import { ExamList } from './ui/ExamList.jsx';
@@ -158,6 +158,15 @@ function Shell({ store, onExit }) {
         bump();
         await store.saveSettings(settings);
       }),
+      // 설정에서 기본 방을 바꾸면 오늘 이후 모의고사의 모든 그룹에 적용
+      setDefaultRoom(kind, room) {
+        for (const exam of api.exams()) {
+          if (exam.exam_date < todayISO()) continue;
+          api.session(exam.id).edit((s) => ({ data: setDefaultRoom(s.data, kind, room) }));
+        }
+        notify('오늘 이후 모의고사의 모든 그룹에 방을 적었습니다.');
+        return api.saveSettings({ ...d().settings, [kind === 'listening' ? 'listeningRoom' : 'pianoPlace']: room });
+      },
       restore: (payload) => guard(async () => {
         const key = (s) => `${s.name}|${s.school}|${s.phone}|${s.gender}`;
         const have = new Map(d().students.map((s) => [s.id, s.id]));

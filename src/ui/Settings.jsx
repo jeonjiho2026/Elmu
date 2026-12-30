@@ -76,8 +76,8 @@ export function Settings({ app }) {
         <section class="card">
           <header><h3>기본 문구</h3></header>
           <label class="field">장소 이름<CommitInput value={settings.placeName} onCommit={(v) => set({ placeName: v.trim() })} /></label>
-          <label class="field">청음 기본 방<CommitInput value={settings.listeningRoom} onCommit={(v) => set({ listeningRoom: v.trim() })} /></label>
-          <label class="field">피아노 기본 장소<CommitInput value={settings.pianoPlace} onCommit={(v) => set({ pianoPlace: v.trim() })} /></label>
+          <label class="field">청음 기본 방<CommitInput value={settings.listeningRoom} onCommit={(v) => app.setDefaultRoom('listening', v.trim())} /></label>
+          <label class="field">피아노 기본 방<CommitInput value={settings.pianoPlace} onCommit={(v) => app.setDefaultRoom('piano', v.trim())} /></label>
           {[0, 1].map((i) => (
             <label class="field">{i ? '분홍' : '초록'} 점의 뜻
               <CommitInput value={settings.markLabels[i]} onCommit={(v) => set({
@@ -85,7 +85,7 @@ export function Settings({ app }) {
               })} />
             </label>
           ))}
-          <p class="hint">장소와 방 이름은 새로 만드는 모의고사부터, 점의 뜻은 바로 적용됩니다.</p>
+          <p class="hint">기본 방은 오늘 이후 모의고사의 모든 그룹에 바로 들어갑니다. 장소 이름은 새로 만드는 모의고사부터 적용됩니다.</p>
         </section>
 
         <section class="card">

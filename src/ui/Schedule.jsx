@@ -2,6 +2,7 @@ import { useState } from 'preact/hooks';
 import { Icon, CommitInput, dragProps } from './common.jsx';
 import {
   uid, listeningMembers, pianoMembers, findConflicts, autoAssignPiano, moveParticipant, parseTime,
+  setDefaultRoom, slotPlace,
 } from '../lib/model.js';
 
 function TimeInput({ value, onCommit, label }) {
@@ -27,11 +28,18 @@ export function Schedule({ app, exam, edit }) {
       : d.participants,
   }));
 
+  const listeningRoom = data.listeningRoom ?? settings.listeningRoom;
+  // 기본 방: 이번 회차의 모든 그룹에 적고, 다음에 만드는 모의고사의 기본값으로도 저장
+  const applyRoom = (kind, room) => {
+    edit((d) => setDefaultRoom(d, kind, room));
+    app.saveSettings({ ...settings, [kind === 'listening' ? 'listeningRoom' : 'pianoPlace']: room });
+  };
+
   const usedGroups = new Set(data.listening.map((s) => s.group));
   const missingGroups = [...new Set(people.flatMap((p) => p.listening))].filter((g) => !usedGroups.has(g));
   const addListening = (group) => edit((d) => ({
     ...d,
-    listening: [...d.listening, { id: uid(), group, time: '', room: settings.listeningRoom, note: '' }],
+    listening: [...d.listening, { id: uid(), group, time: '', room: listeningRoom, note: '' }],
   }));
   const spare = settings.listeningGroups.filter((g) => !usedGroups.has(g));
 
@@ -39,7 +47,7 @@ export function Schedule({ app, exam, edit }) {
     const taken = new Set(d.piano.map((s) => s.name));
     let i = 0;
     while (taken.has(String.fromCharCode(65 + i))) i++;
-    return { ...d, piano: [...d.piano, { id: uid(), name: String.fromCharCode(65 + i), time: '' }] };
+    return { ...d, piano: [...d.piano, { id: uid(), name: String.fromCharCode(65 + i), time: '', place: d.pianoPlace ?? '' }] };
   });
 
   // target: "listen:<group>" | "piano:<slotId>" | "piano:" | "before:<kind>:<key>:<sid>"
@@ -123,6 +131,11 @@ export function Schedule({ app, exam, edit }) {
       <section>
         <header class="section-head">
           <h2>청음</h2>
+          <label class="inline">기본 방
+            <CommitInput class="room-input wide" aria-label="청음 기본 방" value={listeningRoom}
+              onCommit={(v) => applyRoom('listening', v.trim())} />
+          </label>
+          <span class="muted">적으면 모든 청음 그룹에 들어갑니다</span>
           <span class="grow" />
           <select aria-label="청음 시간 추가" value="" onChange={(e) => {
             let v = e.currentTarget.value;
@@ -170,9 +183,11 @@ export function Schedule({ app, exam, edit }) {
       <section>
         <header class="section-head">
           <h2>피아노</h2>
-          <label class="inline">장소
-            <CommitInput class="room-input wide" value={data.pianoPlace || ''} onCommit={(v) => edit((d) => ({ ...d, pianoPlace: v.trim() }))} />
+          <label class="inline">기본 방
+            <CommitInput class="room-input wide" aria-label="피아노 기본 방" value={data.pianoPlace || ''}
+              onCommit={(v) => applyRoom('piano', v.trim())} />
           </label>
+          <span class="muted">적으면 모든 조에 들어갑니다</span>
           <span class="grow" />
           <button class="btn" onClick={addSlot}><Icon name="plus" />조 추가</button>
         </header>
@@ -193,6 +208,8 @@ export function Schedule({ app, exam, edit }) {
                 <header>
                   <h3><CommitInput class="slot-name" aria-label="조 이름" value={s.name} onCommit={(v) => setSession('piano', s.id, { name: v.trim() || s.name })} />조<small>{members.length}명</small></h3>
                   <TimeInput label={`${s.name}조 시간`} value={s.time} onCommit={(v) => setSession('piano', s.id, { time: v })} />
+                  <CommitInput class="room-input" aria-label={`${s.name}조 방`} placeholder="방" value={slotPlace(data, s)}
+                    onCommit={(v) => setSession('piano', s.id, { place: v.trim() })} />
                   <button class="icon-btn" aria-label={`${s.name}조 삭제`} onClick={() => removeSession('piano', s.id)}><Icon name="trash" size={16} /></button>
                 </header>
                 <div class="members">{members.map((p) => chip(p, 'piano', s.id))}{adder('piano', s.id, members)}</div>
