@@ -255,7 +255,7 @@ function Shell({ store, account, onExit }) {
           </>
         }><p>{dialog.body}</p></Modal>
       )}
-      {guide && <Guide start={guide} onClose={() => setGuide(null)} />}
+      {guide && <Guide start={guide} admin={admin} onClose={() => setGuide(null)} />}
       <div class="toast-zone" aria-live="polite">{toast && <div class="toast" key={toast.key}>{toast.message}</div>}</div>
     </div>
   );

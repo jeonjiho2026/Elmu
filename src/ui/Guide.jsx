@@ -63,7 +63,7 @@ function address() {
   return here ? location.origin + location.pathname : HOME;
 }
 
-function Chapters({ zoom, jump }) {
+function Chapters({ admin, zoom, jump }) {
   const url = address();
   const Section = ({ id, children }) => (
     <section id={`guide-${id}`} data-chapter={id}>
@@ -230,7 +230,7 @@ function Chapters({ zoom, jump }) {
         </dl>
       ) })}
 
-      {Section({ id: 'admin', children: (
+      {admin && Section({ id: 'admin', children: (
         <>
           <p>관리자 계정으로 로그인했을 때만 <b>계정 관리</b> 메뉴가 보입니다.</p>
           <Shot name="accounts" zoom={zoom} />
@@ -246,8 +246,11 @@ function Chapters({ zoom, jump }) {
   );
 }
 
-export function Guide({ start = 'start', onClose }) {
-  const [current, setCurrent] = useState(start);
+export function Guide({ start = 'start', admin = false, onClose }) {
+  // 관리자 장은 관리자로 로그인했을 때만 보입니다
+  const chapters = GUIDE_CHAPTERS.filter(([id]) => admin || id !== 'admin');
+  const first = chapters.some(([id]) => id === start) ? start : 'flow';
+  const [current, setCurrent] = useState(first);
   const [zoomed, setZoomed] = useState(null); // { name, big }
   const panel = useRef(null);
   const body = useRef(null);
@@ -266,7 +269,7 @@ export function Guide({ start = 'start', onClose }) {
     const overflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     panel.current.focus();
-    jump(start);
+    jump(first);
     const key = (e) => {
       if (e.key !== 'Escape') return;
       if (state.current.zoomed) setZoomed(null);
@@ -306,13 +309,13 @@ export function Guide({ start = 'start', onClose }) {
           <button type="button" class="icon-btn" onClick={onClose} aria-label="안내 닫기"><Icon name="close" /></button>
         </header>
         <nav class="guide-nav" aria-label="안내 목차" ref={nav}>
-          {GUIDE_CHAPTERS.map(([id, label]) => (
+          {chapters.map(([id, label]) => (
             <button type="button" class={`chip${current === id ? ' on' : ''}`} aria-current={current === id ? 'true' : undefined}
               onClick={() => jump(id)}>{label}</button>
           ))}
         </nav>
         <div class="guide-body" ref={body} onScroll={onScroll}>
-          <Chapters zoom={(name) => setZoomed({ name, big: false })} jump={jump} />
+          <Chapters admin={admin} zoom={(name) => setZoomed({ name, big: false })} jump={jump} />
         </div>
       </aside>
 
