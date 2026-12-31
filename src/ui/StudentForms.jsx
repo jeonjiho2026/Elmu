@@ -5,13 +5,10 @@ import { parseStudentLines, blankStudent } from '../lib/model.js';
 
 export function StudentFields({ value, onChange, settings }) {
   const set = (patch) => onChange({ ...value, ...patch });
-  const toggle = (g) => set({
-    listeningGroups: value.listeningGroups.includes(g)
-      ? value.listeningGroups.filter((x) => x !== g)
-      : [...value.listeningGroups, g],
+  const toggle = (key, g) => set({
+    [key]: value[key].includes(g) ? value[key].filter((x) => x !== g) : [...value[key], g],
   });
   const grades = [...new Set([...settings.grades, value.grade].filter(Boolean))];
-  const pianos = [...new Set([...settings.pianoGroups, value.pianoGroup].filter(Boolean))];
   return (
     <div class="stack">
       <div class="row2">
@@ -25,20 +22,15 @@ export function StudentFields({ value, onChange, settings }) {
           </select>
         </label>
       </div>
-      <div class="row2">
-        <div class="field">성별
-          <Segmented label="성별" value={value.gender} onChange={(v) => set({ gender: v })}
-            options={[['남', '남'], ['여', '여'], ['', '미지정']]} />
-        </div>
-        <label class="field">피아노 (대학 그룹)
-          <select value={value.pianoGroup} onChange={(e) => set({ pianoGroup: e.currentTarget.value })}>
-            <option value="">없음</option>
-            {pianos.map((g) => <option value={g}>{g}</option>)}
-          </select>
-        </label>
+      <div class="field">성별
+        <Segmented label="성별" value={value.gender} onChange={(v) => set({ gender: v })}
+          options={[['남', '남'], ['여', '여'], ['', '미지정']]} />
       </div>
       <div class="field">청음 그룹 (여러 개 선택 가능)
-        <GroupChips label="청음 그룹" all={settings.listeningGroups} value={value.listeningGroups} onToggle={toggle} />
+        <GroupChips label="청음 그룹" all={settings.listeningGroups} value={value.listeningGroups} onToggle={(g) => toggle('listeningGroups', g)} />
+      </div>
+      <div class="field">피아노 대학 그룹 (여러 개 선택 가능)
+        <GroupChips label="피아노 그룹" all={settings.pianoGroups} value={value.pianoGroups} onToggle={(g) => toggle('pianoGroups', g)} />
       </div>
       <div class="row2">
         <label class="field">학교
@@ -79,7 +71,7 @@ export function PasteFields({ paste, settings }) {
               {rows.map((r) => (
                 <tr>
                   <td>{r.name}</td><td>{r.grade}</td><td>{r.gender}</td>
-                  <td>{r.listeningGroups.join(', ')}</td><td>{r.pianoGroup}</td>
+                  <td>{r.listeningGroups.join(', ')}</td><td>{r.pianoGroups.join(', ')}</td>
                   <td>{r.existing ? <span class="tag">명부에 있음</span> : <span class="tag new">새 학생</span>}</td>
                 </tr>
               ))}

@@ -12,22 +12,34 @@ const js = await build({
   jsxImportSource: 'preact',
   charset: 'utf8',
   legalComments: 'none',
+  loader: { '.png': 'dataurl' },
   define: { 'process.env.NODE_ENV': '"production"' },
   write: false,
 });
 const css = await transform(await readFile('src/styles.css', 'utf8'), { loader: 'css', minify: true, charset: 'utf8' });
 
 const script = js.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
-const icon = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%234453d6'/%3E%3Ccircle cx='11' cy='21' r='5' fill='%2367d3a8'/%3E%3Ccircle cx='22' cy='13' r='5' fill='%23ff7fae'/%3E%3C/svg%3E";
+const favicon = `data:image/png;base64,${(await readFile('assets/icons/favicon-64.png')).toString('base64')}`;
+
+// 휴대폰에서는 화면이 커 보이지 않게 85% 크기를 기본으로
+const viewport = 'width=device-width, initial-scale=1, viewport-fit=cover';
+const phoneScale = `if(Math.min(screen.width,screen.height)<600)document.querySelector('meta[name=viewport]').content='${viewport.replace('initial-scale=1', 'initial-scale=0.85')}'`;
 
 const html = `<!doctype html>
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="${viewport}">
+<script>${phoneScale}</script>
 <meta name="robots" content="noindex">
 <title>ELMU 모의고사 관리</title>
-<link rel="icon" href="${icon}">
+<link rel="icon" type="image/png" href="${favicon}">
+<link rel="apple-touch-icon" href="assets/icons/icon-180.png">
+<link rel="manifest" href="assets/manifest.webmanifest">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="ELMU">
+<meta name="theme-color" content="#ffffff">
 <style>${css.code}</style>
 </head>
 <body>

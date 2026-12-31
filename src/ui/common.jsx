@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import logoUrl from '../assets/logo.png';
 
 const PATHS = {
   exams: 'M7 3v3M17 3v3M4 9h16M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM8 13h3v3H8z',
@@ -20,6 +21,7 @@ const PATHS = {
   shuffle: 'M16 4h4v4M4 20L20 4M20 16v4h-4M14 14l6 6M4 4l5 5',
   check: 'M5 12l5 5L20 7',
   logout: 'M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10',
+  key: 'M8 19a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM11 12l8-8M16 7l3 3M13 10l2 2',
 };
 
 export function Icon({ name, size = 18 }) {
@@ -84,6 +86,45 @@ export function GroupChips({ all, value, onToggle, label }) {
         <button type="button" class={`chip${value.includes(g) ? ' on' : ''}`} aria-pressed={value.includes(g)}
           onClick={() => onToggle(g)}>{g}</button>
       ))}
+    </div>
+  );
+}
+
+export function Logo({ width = 200 }) {
+  return <img class="logo" src={logoUrl} width={width} alt="ELMU MUSIC ACADEMY" />;
+}
+
+export async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const area = Object.assign(document.createElement('textarea'), { value: text });
+    document.body.appendChild(area);
+    area.select();
+    document.execCommand('copy');
+    area.remove();
+  }
+}
+
+/** 좁은 표 칸용: 고른 그룹만 보여 주고, 누르면 빠지며, 목록에서 더 고릅니다 */
+export function PickGroups({ all, value, onChange, label }) {
+  const rest = all.filter((g) => !value.includes(g));
+  return (
+    <div class="picks" role="group" aria-label={label}>
+      {value.map((g) => (
+        <button type="button" class="chip on" aria-label={`${label} ${g} 빼기`} title="누르면 빠집니다"
+          onClick={() => onChange(value.filter((x) => x !== g))}>{g}<span aria-hidden="true"> ×</span></button>
+      ))}
+      {rest.length > 0 && (
+        <select class="pick-add" aria-label={`${label} 추가`} value="" onChange={(e) => {
+          const v = e.currentTarget.value;
+          e.currentTarget.value = '';
+          if (v) onChange([...value, v]);
+        }}>
+          <option value="">{value.length ? '+' : '+ 대학'}</option>
+          {rest.map((g) => <option value={g}>{g}</option>)}
+        </select>
+      )}
     </div>
   );
 }

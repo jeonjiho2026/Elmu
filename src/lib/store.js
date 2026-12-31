@@ -1,7 +1,8 @@
 // 저장소 두 가지: Supabase(실사용) / 브라우저 localStorage(체험 모드). 같은 인터페이스를 씁니다.
 import { createClient } from '@supabase/supabase-js';
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
-import { DEFAULT_SETTINGS, uid, clone } from './model.js';
+import { DEFAULT_SETTINGS, uid, clone, normalizeStudent, normalizeData, normalizeExam } from './model.js';
+import { toEmail, authStorage } from './account.js';
 import { demoSeed } from './demo.js';
 
 export class ConflictError extends Error {
@@ -10,14 +11,18 @@ export class ConflictError extends Error {
 
 const studentFromRow = (r) => ({
   id: r.id, name: r.name, grade: r.grade, gender: r.gender, school: r.school, phone: r.phone,
-  listeningGroups: r.listening_groups || [], pianoGroup: r.piano_group, memo: r.memo,
+  listeningGroups: r.listening_groups || [], memo: r.memo,
+  pianoGroups: r.piano_groups?.length ? r.piano_groups : r.piano_group ? [r.piano_group] : [],
 });
 const STUDENT_COLUMNS = {
   name: 'name', grade: 'grade', gender: 'gender', school: 'school', phone: 'phone',
-  listeningGroups: 'listening_groups', pianoGroup: 'piano_group', memo: 'memo',
+  listeningGroups: 'listening_groups', pianoGroups: 'piano_groups', memo: 'memo',
 };
-const studentToRow = (s) =>
-  Object.fromEntries(Object.entries(STUDENT_COLUMNS).filter(([k]) => s[k] !== undefined).map(([k, c]) => [c, s[k]]));
+const studentToRow = (s) => {
+  const row = Object.fromEntries(Object.entries(STUDENT_COLUMNS).filter(([k]) => s[k] !== undefined).map(([k, c]) => [c, s[k]]));
+  if (s.pianoGroups) row.piano_group = s.pianoGroups[0] || '';
+  return row;
+};
 
 function check({ data, error }) {
   if (error) throw new Error(error.message);
@@ -29,7 +34,7 @@ export class CloudStore {
 
   constructor() {
     this.db = createClient(SUPABASE_URL, SUPABASE_KEY, {
-      auth: { storageKey: 'elmu-auth', persistSession: true, autoRefreshToken: true },
+      auth: { storageKey: 'elmu-auth', storage: authStorage, persistSession: true, autoRefreshToken: true },
     });
   }
 
@@ -38,28 +43,44 @@ export class CloudStore {
     const { data } = await this.db.auth.getSession();
     return data.session?.user || null;
   }
-  async signIn(email, password) {
-    const { error } = await this.db.auth.signInWithPassword({ email, password });
+  async signIn(id, password) {
+    const { error } = await this.db.auth.signInWithPassword({ email: toEmail(id), password });
     if (error) {
-      throw new Error(/invalid login/i.test(error.message) ? '이메일 또는 비밀번호가 맞지 않습니다.' : error.message);
+      throw new Error(/invalid login/i.test(error.message) ? '아이디 또는 비밀번호가 맞지 않습니다.' : error.message);
     }
   }
-  async signUp(email, password, code) {
-    const { error } = await this.db.functions.invoke('signup', { body: { email, password, code } });
-    if (error) {
-      let message = '';
-      try { message = (await error.context.json()).error; } catch { /* 응답 본문 없음 */ }
-      throw new Error(message || '가입하지 못했습니다. 인터넷 연결을 확인하고 다시 시도하세요.');
-    }
-    await this.signIn(email, password);
+  async invoke(name, body, fallback) {
+    const { data, error } = await this.db.functions.invoke(name, { body });
+    if (!error) return data;
+    let message = '';
+    try { message = (await error.context.json()).error; } catch { /* 응답 본문 없음 */ }
+    throw new Error(message || fallback);
+  }
+  async signUp(id, password, code) {
+    await this.invoke('signup', { id: id.trim().toLowerCase(), password, code },
+      '가입하지 못했습니다. 인터넷 연결을 확인하고 다시 시도하세요.');
+    await this.signIn(id, password);
   }
   async signOut() { await this.db.auth.signOut(); }
-  async isStaff() {
-    return check(await this.db.from('staff').select('user_id').limit(1)).length > 0;
+  /** 직원이 아니면 null, 직원이면 { isAdmin } */
+  async role() {
+    const me = await this.user();
+    const rows = check(await this.db.from('staff').select('user_id, is_admin').eq('user_id', me.id).limit(1));
+    return rows.length ? { isAdmin: rows[0].is_admin === true } : null;
   }
   async join(code) { return check(await this.db.rpc('join_staff', { p_code: code })) === true; }
   async changeCode(code) {
     if (check(await this.db.rpc('change_access_code', { p_new: code })) !== true) throw new Error('변경 권한이 없습니다.');
+  }
+  async changeMyPassword(password) {
+    const { error } = await this.db.auth.updateUser({ password });
+    if (error) {
+      throw new Error(/different from the old/i.test(error.message) ? '지금 비밀번호와 다른 비밀번호를 입력해 주세요.' : error.message);
+    }
+  }
+  /** 관리자 전용: action = list | create | rename | password | delete */
+  async adminUsers(action, args = {}) {
+    return this.invoke('admin-users', { action, ...args }, '처리하지 못했습니다. 인터넷 연결을 확인하고 다시 시도하세요.');
   }
 
   /* 학생 */
@@ -83,13 +104,13 @@ export class CloudStore {
 
   /* 모의고사 */
   async listExams() {
-    return check(await this.db.from('exams').select('*').order('exam_date', { ascending: false }));
+    return check(await this.db.from('exams').select('*').order('exam_date', { ascending: false })).map(normalizeExam);
   }
   async getExam(id) {
-    return check(await this.db.from('exams').select('*').eq('id', id).maybeSingle());
+    return normalizeExam(check(await this.db.from('exams').select('*').eq('id', id).maybeSingle()));
   }
   async createExam({ title, exam_date, data }) {
-    return check(await this.db.from('exams').insert({ title, exam_date, data }).select().single());
+    return normalizeExam(check(await this.db.from('exams').insert({ title, exam_date, data }).select().single()));
   }
   async updateExam(id, { title, exam_date, data }, version) {
     const rows = check(await this.db.from('exams')
@@ -120,6 +141,8 @@ export class DemoStore {
     let saved = null;
     try { saved = JSON.parse(storage.getItem(DEMO_KEY)); } catch { /* 저장소 사용 불가 */ }
     this.db = saved || demoSeed();
+    this.db.students = this.db.students.map(normalizeStudent);
+    for (const exam of this.db.exams) exam.data = normalizeData(exam.data);
   }
   persist() {
     try { this.storage.setItem(DEMO_KEY, JSON.stringify(this.db)); } catch { /* 메모리에만 유지 */ }

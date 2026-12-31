@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { Icon, Toggle, CommitInput } from './common.jsx';
+import { Icon, Toggle, CommitInput, copyText } from './common.jsx';
 import { buildSheet, toSVG, drawCanvas, canvasMeasurer, FONT } from '../lib/sheet.js';
 import { buildPdf, jpegBytes } from '../lib/pdf.js';
-import { examText } from '../lib/model.js';
+import { examText, studentText } from '../lib/model.js';
 
 async function fontsReady() {
   try {
@@ -19,6 +19,8 @@ export function Output({ app, exam, edit }) {
   const [opts, setOpts] = useState(() => ({ showMarks: true, showGrade: false, showUniv: false, roster: false, ...loadOptions() }));
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [find, setFind] = useState('');
+  const [copied, setCopied] = useState('');
   useEffect(() => { fontsReady().then(() => setReady(true)); }, []);
 
   const set = (patch) => {
@@ -67,18 +69,19 @@ export function Output({ app, exam, edit }) {
   };
 
   const copy = async () => {
-    const text = examText(exam);
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      const area = Object.assign(document.createElement('textarea'), { value: text });
-      document.body.appendChild(area);
-      area.select();
-      document.execCommand('copy');
-      area.remove();
-    }
+    await copyText(examText(exam));
     app.toast('명단을 복사했습니다. 카카오톡에 붙여넣으세요.');
   };
+
+  const copyOne = async (p) => {
+    await copyText(studentText(exam, p.sid));
+    setCopied(p.sid);
+    app.toast(`${p.name} 학생 일정을 복사했습니다. 카카오톡에 붙여넣으세요.`);
+  };
+
+  const people = [...exam.data.participants]
+    .sort((a, b) => a.name.localeCompare(b.name, 'ko'))
+    .filter((p) => !find || p.name.includes(find.trim()));
 
   return (
     <div class="output">
@@ -89,6 +92,22 @@ export function Output({ app, exam, edit }) {
         <button class="btn primary big" disabled={busy} onClick={download}><Icon name="download" />{busy ? '만드는 중…' : 'PDF 저장'}</button>
         <button class="btn big" onClick={print}><Icon name="print" />인쇄</button>
         <button class="btn" onClick={copy}><Icon name="copy" />카톡용 명단 복사</button>
+
+        {exam.data.participants.length > 0 && (
+          <div class="side-block">
+            <h3>학생 개인 일정 복사</h3>
+            <p class="hint">이름을 누르면 그 학생의 일정이 바로 복사됩니다.</p>
+            {exam.data.participants.length > 12 && (
+              <input aria-label="학생 이름 찾기" placeholder="이름 찾기" value={find} onInput={(e) => setFind(e.currentTarget.value)} />
+            )}
+            <div class="copy-names">
+              {people.map((p) => (
+                <button key={p.sid} type="button" class={`chip${copied === p.sid ? ' on' : ''}`} onClick={() => copyOne(p)}>{p.name}</button>
+              ))}
+              {!people.length && <span class="muted">찾는 학생이 없습니다.</span>}
+            </div>
+          </div>
+        )}
 
         <div class="side-block">
           <h3>인쇄에 넣을 것</h3>

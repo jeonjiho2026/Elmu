@@ -2,9 +2,11 @@ import { render } from 'preact';
 import { useEffect, useMemo, useReducer, useRef, useState } from 'preact/hooks';
 import { CloudStore, DemoStore } from './lib/store.js';
 import { ExamSession } from './lib/sync.js';
-import { DEFAULT_SETTINGS, setDefaultRoom, todayISO, uid } from './lib/model.js';
-import { Icon, Modal } from './ui/common.jsx';
-import { AuthScreen, Staff } from './ui/Auth.jsx';
+import { toId } from './lib/account.js';
+import { DEFAULT_SETTINGS, normalizeData, normalizeStudent, setDefaultRoom, todayISO, uid } from './lib/model.js';
+import { Icon, Logo, Modal } from './ui/common.jsx';
+import { AuthScreen } from './ui/Auth.jsx';
+import { Accounts } from './ui/Accounts.jsx';
 import { ExamList } from './ui/ExamList.jsx';
 import { Workspace } from './ui/Workspace.jsx';
 import { Students } from './ui/Students.jsx';
@@ -26,7 +28,7 @@ function useHashRoute() {
   return hash.replace(/^#\/?/, '').split('/');
 }
 
-function Shell({ store, onExit }) {
+function Shell({ store, account, onExit }) {
   const [, bump] = useReducer((n) => n + 1, 0);
   const data = useRef({ students: [], exams: [], settings: DEFAULT_SETTINGS });
   const sessions = useRef(new Map());
@@ -94,6 +96,8 @@ function Shell({ store, onExit }) {
     };
     const api = {
       store,
+      account,
+      isAdmin: !!account?.isAdmin,
       toast: notify,
       go: (path) => { location.hash = path; },
       ask: (options) => new Promise((resolve) => setDialog({ ...options, resolve })),
@@ -178,13 +182,13 @@ function Shell({ store, onExit }) {
           if (found) idMap.set(s.id, found);
           else fresh.push(s);
         }
-        const made = await store.addStudents(fresh.map(({ id: _, ...s }) => s));
+        const made = await store.addStudents(fresh.map(({ id: _, ...s }) => normalizeStudent(s)));
         fresh.forEach((s, i) => idMap.set(s.id, made[i].id));
         let count = 0;
         const seen = new Set(d().exams.map((e) => `${e.exam_date}|${e.title}`));
         for (const e of payload.exams) {
           if (seen.has(`${e.exam_date}|${e.title}`)) continue;
-          const participants = e.data.participants.map((p) => ({ ...p, sid: idMap.get(p.sid) || p.sid || uid() }));
+          const participants = normalizeData(e.data).participants.map((p) => ({ ...p, sid: idMap.get(p.sid) || p.sid || uid() }));
           await store.createExam({ title: e.title, exam_date: e.exam_date, data: { ...e.data, participants } });
           count += 1;
         }
@@ -201,20 +205,23 @@ function Shell({ store, onExit }) {
   view.students = data.current.students;
   view.settings = data.current.settings;
 
-  const nav = page === 'students' ? 'students' : page === 'settings' ? 'settings' : 'exams';
+  const admin = !!account?.isAdmin;
+  const nav = page === 'students' || page === 'settings' || (page === 'accounts' && admin) ? page : 'exams';
+  const menu = [['exams', '모의고사', 'exams'], ['students', '학생 명부', 'students'], ['settings', '설정', 'settings'],
+    ...(admin ? [['accounts', '계정 관리', 'key']] : [])];
   const answer = (value) => { dialog.resolve(value); setDialog(null); };
 
   return (
     <div class="shell">
       <aside class="rail">
-        <a class="brand" href="#/exams"><Staff height={28} /><span><b>ELMU</b><small>모의고사 관리</small></span></a>
+        <a class="brand" href="#/exams"><Logo width={160} /><small>모의고사 관리</small></a>
         <nav aria-label="주 메뉴">
-          {[['exams', '모의고사', 'exams'], ['students', '학생 명부', 'students'], ['settings', '설정', 'settings']].map(([to, label, icon]) => (
+          {menu.map(([to, label, icon]) => (
             <a href={`#/${to}`} class={nav === to ? 'on' : ''} aria-current={nav === to ? 'page' : undefined}><Icon name={icon} size={20} />{label}</a>
           ))}
         </nav>
         <div class="rail-foot">
-          <span class={`mode ${store.mode}`}>{store.mode === 'demo' ? '체험 모드' : '학원 계정'}</span>
+          <span class={`mode ${store.mode}`}>{store.mode === 'demo' ? '체험 모드' : `${account.id}${admin ? ' (관리자)' : ''}`}</span>
           <button class="link" onClick={onExit}><Icon name="logout" size={15} />{store.mode === 'demo' ? '체험 끝내기' : '로그아웃'}</button>
         </div>
       </aside>
@@ -231,6 +238,7 @@ function Shell({ store, onExit }) {
           : page === 'exam' ? <Workspace app={view} id={id} tab={tab} />
           : page === 'students' ? <Students app={view} />
           : page === 'settings' ? <Settings app={view} />
+          : page === 'accounts' && admin ? <Accounts app={view} />
           : <ExamList app={view} />}
       </main>
 
@@ -256,9 +264,11 @@ function App() {
     if (readMode() === 'demo') { setState({ phase: 'app', store: new DemoStore() }); return; }
     const store = getCloud();
     try {
-      if (!(await store.user())) setState({ phase: 'auth' });
-      else if (!(await store.isStaff())) setState({ phase: 'code' });
-      else setState({ phase: 'app', store });
+      const user = await store.user();
+      if (!user) { setState({ phase: 'auth' }); return; }
+      const role = await store.role();
+      if (!role) setState({ phase: 'code' });
+      else setState({ phase: 'app', store, account: { userId: user.id, id: toId(user.email), isAdmin: role.isAdmin } });
     } catch (e) {
       setState({ phase: 'offline', message: e.message });
     }
@@ -273,11 +283,11 @@ function App() {
   };
 
   if (state.phase === 'boot') return null;
-  if (state.phase === 'app') return <Shell key={state.store.mode} store={state.store} onExit={exit} />;
+  if (state.phase === 'app') return <Shell key={state.account?.userId || state.store.mode} store={state.store} account={state.account} onExit={exit} />;
   if (state.phase === 'offline') {
     return (
       <main class="auth"><div class="auth-card">
-        <Staff height={52} />
+        <Logo width={220} />
         <h1>연결하지 못했습니다</h1>
         <p>인터넷 연결을 확인한 뒤 다시 시도하세요.</p>
         <p class="hint">{state.message}</p>

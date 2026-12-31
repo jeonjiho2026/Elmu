@@ -24,7 +24,7 @@ export function Schedule({ app, exam, edit }) {
     ...d,
     [kind]: d[kind].filter((s) => s.id !== id),
     participants: kind === 'piano'
-      ? d.participants.map((p) => (p.pianoSlot === id ? { ...p, pianoSlot: null } : p))
+      ? d.participants.map((p) => (p.pianoSlots.includes(id) ? { ...p, pianoSlots: p.pianoSlots.filter((x) => x !== id) } : p))
       : d.participants,
   }));
 
@@ -64,9 +64,10 @@ export function Schedule({ app, exam, edit }) {
         ...next,
         participants: next.participants.map((p) => {
           if (p.sid !== item.sid) return p;
-          if (kind === 'piano') return { ...p, pianoSlot: key || null };
-          const groups = p.listening.filter((g) => g !== item.from);
-          return { ...p, listening: groups.includes(key) ? groups : [...groups, key] };
+          // 끌어온 곳 하나만 옮기고, 다른 시간은 그대로 둡니다 (key 가 비면 빼기)
+          const field = kind === 'piano' ? 'pianoSlots' : 'listening';
+          const rest = p[field].filter((g) => g !== item.from);
+          return { ...p, [field]: !key || rest.includes(key) ? rest : [...rest, key] };
         }),
       };
       return before ? moveParticipant(next, item.sid, before) : next;
@@ -83,7 +84,8 @@ export function Schedule({ app, exam, edit }) {
           onTap: () => setSelected(on ? null : { sid: p.sid, kind, from: key }),
         })}>
         <span class="who">{p.name}</span>
-        {kind === 'piano' && p.pianoGroup && <small>{p.pianoGroup}</small>}
+        {kind === 'piano' && p.pianoGroups.length > 0 && <small>{p.pianoGroups.join('·')}</small>}
+        {kind === 'piano' && p.pianoSlots.length > 1 && <small>+{p.pianoSlots.length - 1}</small>}
         {kind === 'listen' && p.listening.length > 1 && <small>+{p.listening.length - 1}</small>}
       </button>
     );
@@ -97,7 +99,7 @@ export function Schedule({ app, exam, edit }) {
   const addMember = (kind, key, sid) => edit((d) => ({
     ...d,
     participants: d.participants.map((p) => (p.sid !== sid ? p
-      : kind === 'piano' ? { ...p, pianoSlot: key } : { ...p, listening: [...p.listening, key] })),
+      : kind === 'piano' ? { ...p, pianoSlots: [...p.pianoSlots, key] } : { ...p, listening: [...p.listening, key] })),
   }));
 
   const adder = (kind, key, members) => {
@@ -116,7 +118,7 @@ export function Schedule({ app, exam, edit }) {
   };
 
   const noListening = people.filter((p) => !p.listening.length);
-  const noSlot = people.filter((p) => !p.pianoSlot);
+  const noSlot = people.filter((p) => !p.pianoSlots.length);
 
   return (
     <div class="schedule">
@@ -195,10 +197,10 @@ export function Schedule({ app, exam, edit }) {
           <label class="inline">한 조에<input type="number" min="1" max="30" value={auto.perSlot} onInput={(e) => setAuto({ ...auto, perSlot: e.currentTarget.value })} />명</label>
           <label class="inline">첫 시간<input class="time" value={auto.start} onInput={(e) => setAuto({ ...auto, start: e.currentTarget.value })} /></label>
           <label class="inline">간격<input type="number" min="5" max="120" step="5" value={auto.interval} onInput={(e) => setAuto({ ...auto, interval: e.currentTarget.value })} />분</label>
-          <button class="btn primary" disabled={!people.some((p) => p.pianoGroup)} onClick={() => edit((d) => autoAssignPiano(d, { ...auto, reset: true }, settings))}>
+          <button class="btn primary" disabled={!people.some((p) => p.pianoGroups.length)} onClick={() => edit((d) => autoAssignPiano(d, { ...auto, reset: true }, settings))}>
             대학별 자동 편성
           </button>
-          <span class="muted">피아노 그룹이 지정된 학생을 대학끼리 모으고, 청음과 겹치지 않게 나눕니다.</span>
+          <span class="muted">대학끼리 모으고, 청음과 겹치지 않게 나눕니다. 대학이 여럿인 학생은 조마다 한 번씩 들어갑니다.</span>
         </div>
         <div class="cards">
           {data.piano.map((s) => {

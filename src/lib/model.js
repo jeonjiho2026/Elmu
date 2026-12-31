@@ -35,6 +35,33 @@ export function uid() {
 
 export const clone = (v) => JSON.parse(JSON.stringify(v));
 
+/* ---------- 예전 형식 맞추기 (피아노가 한 개이던 때의 데이터·백업) ---------- */
+
+const uniqueList = (many, one) => [...new Set((Array.isArray(many) ? many : [one]).filter(Boolean))];
+
+export function normalizeStudent(student) {
+  const { pianoGroup, ...rest } = student;
+  return { ...rest, listeningGroups: student.listeningGroups || [], pianoGroups: uniqueList(student.pianoGroups, pianoGroup) };
+}
+
+export function normalizeData(data) {
+  if (!data?.participants) return data;
+  return {
+    ...data,
+    participants: data.participants.map((p) => {
+      const { pianoGroup, pianoSlot, ...rest } = p;
+      return {
+        ...rest,
+        listening: p.listening || [],
+        pianoGroups: uniqueList(p.pianoGroups, pianoGroup),
+        pianoSlots: uniqueList(p.pianoSlots, pianoSlot),
+      };
+    }),
+  };
+}
+
+export const normalizeExam = (exam) => exam && { ...exam, data: normalizeData(exam.data) };
+
 /* ---------- 날짜 / 시간 ---------- */
 
 export function parseDate(iso) {
@@ -115,8 +142,8 @@ export function participantFromStudent(student) {
     gender: student.gender || '',
     school: student.school || '',
     listening: [...(student.listeningGroups || [])],
-    pianoGroup: student.pianoGroup || '',
-    pianoSlot: null,
+    pianoGroups: [...(student.pianoGroups || [])],
+    pianoSlots: [],
     seat: null,
     pinned: false,
     marks: [false, false],
@@ -148,7 +175,7 @@ export function patchParticipant(data, sid, patch) {
  */
 export function copyExamData(source, students, copy, settings = DEFAULT_SETTINGS) {
   const base = newExamData(settings);
-  const src = clone(source);
+  const src = normalizeData(clone(source));
   const slotIds = new Map();
 
   if (copy.schedule) {
@@ -182,7 +209,7 @@ export function copyExamData(source, students, copy, settings = DEFAULT_SETTINGS
         grade: s.grade || '',
         gender: s.gender || '',
         school: s.school || '',
-        pianoSlot: copy.schedule ? slotIds.get(p.pianoSlot) ?? null : null,
+        pianoSlots: copy.schedule ? p.pianoSlots.map((id) => slotIds.get(id)).filter(Boolean) : [],
         seat: copy.seats ? p.seat : null,
         pinned: copy.seats ? p.pinned : false,
         marks: [false, false],
@@ -226,7 +253,7 @@ export function parseStudentLines(text, settings = DEFAULT_SETTINGS) {
       if (grades.has(t)) s.grade = t;
       else if (GENDER_WORDS[t]) s.gender = GENDER_WORDS[t];
       else if (listening.has(t)) s.listeningGroups.push(t);
-      else if (piano.has(t)) s.pianoGroup = t;
+      else if (piano.has(t)) { if (!s.pianoGroups.includes(t)) s.pianoGroups.push(t); }
       else if (/(고|중|초)$/.test(t)) s.school = t;
     }
     out.push(s);
@@ -235,7 +262,7 @@ export function parseStudentLines(text, settings = DEFAULT_SETTINGS) {
 }
 
 export function blankStudent(name = '') {
-  return { name, grade: '', gender: '', school: '', phone: '', listeningGroups: [], pianoGroup: '', memo: '' };
+  return { name, grade: '', gender: '', school: '', phone: '', listeningGroups: [], pianoGroups: [], memo: '' };
 }
 
 export function nextGrade(grade, grades = DEFAULT_SETTINGS.grades) {
@@ -263,7 +290,7 @@ export function listeningMembers(data, session) {
   return data.participants.filter((p) => p.listening.includes(session.group));
 }
 export function pianoMembers(data, slot) {
-  return data.participants.filter((p) => p.pianoSlot === slot.id);
+  return data.participants.filter((p) => p.pianoSlots.includes(slot.id));
 }
 
 // 응시자를 다른 응시자 앞(또는 맨 뒤)으로 옮깁니다 → 명단에 적히는 순서
@@ -289,8 +316,8 @@ export function findConflicts(data) {
       if (p.listening.includes(s.group) && start != null)
         items.push({ label: `청음 ${s.group}`, time: s.time, start, end: start + LISTENING_MINUTES });
     }
-    const slot = data.piano.find((s) => s.id === p.pianoSlot);
-    if (slot) {
+    for (const slot of data.piano) {
+      if (!p.pianoSlots.includes(slot.id)) continue;
       const start = parseTime(slot.time);
       if (start != null)
         items.push({ label: `피아노 ${slot.name}`, time: slot.time, start, end: start + PIANO_MINUTES });
@@ -310,7 +337,8 @@ export function findConflicts(data) {
 const slotName = (i) => (i < 26 ? String.fromCharCode(65 + i) : String(i + 1));
 
 /**
- * 피아노 조 자동 편성: 같은 대학 그룹끼리 모으고, 청음과 겹치지 않는 조를 우선합니다.
+ * 피아노 조 자동 편성: 같은 대학 그룹끼리 모으고, 청음·다른 피아노 시간과 겹치지 않는 조를 우선합니다.
+ * 대학 그룹이 여러 개인 학생은 그룹 수만큼 서로 다른 조에 들어갑니다.
  * opts = { perSlot, start: "7:00", interval, reset }
  */
 export function autoAssignPiano(data, opts, settings = DEFAULT_SETTINGS) {
@@ -319,7 +347,7 @@ export function autoAssignPiano(data, opts, settings = DEFAULT_SETTINGS) {
   const next = clone(data);
   const startMin = parseTime(opts.start);
 
-  if (opts.reset) for (const p of next.participants) p.pianoSlot = null;
+  if (opts.reset) for (const p of next.participants) p.pianoSlots = [];
   if (startMin != null) {
     next.piano.forEach((s, i) => { s.time = formatTime(startMin + i * interval); });
   }
@@ -328,19 +356,23 @@ export function autoAssignPiano(data, opts, settings = DEFAULT_SETTINGS) {
     const i = settings.pianoGroups.indexOf(g);
     return i < 0 ? settings.pianoGroups.length : i;
   };
+  // 배정할 (학생, 대학) 목록
   const todo = next.participants
-    .map((p, i) => ({ p, i }))
-    .filter(({ p }) => p.pianoGroup && !next.piano.some((s) => s.id === p.pianoSlot))
-    .sort((a, b) => order(a.p.pianoGroup) - order(b.p.pianoGroup)
-      || a.p.pianoGroup.localeCompare(b.p.pianoGroup, 'ko') || a.i - b.i);
+    .flatMap((p, i) => {
+      const done = p.pianoSlots.filter((id) => next.piano.some((s) => s.id === id)).length;
+      return p.pianoGroups.slice(done).map((group) => ({ p, i, group, slot: null }));
+    })
+    .sort((a, b) => order(a.group) - order(b.group) || a.group.localeCompare(b.group, 'ko') || a.i - b.i);
+  const why = new Map(); // "조|학생" → 어느 대학 때문에 들어왔는지
 
-  const busy = (p, slot) => {
+  const overlaps = (a, b, lenA, lenB) => a != null && b != null && a < b + lenB && b < a + lenA;
+  // p 가 slot 에 들어가면 겹치는가 (except: 곧 빠질 조)
+  const busy = (p, slot, except) => {
     const t = parseTime(slot.time);
-    if (t == null) return false;
-    return next.listening.some((s) => {
-      const st = parseTime(s.time);
-      return p.listening.includes(s.group) && st != null && t < st + LISTENING_MINUTES && st < t + PIANO_MINUTES;
-    });
+    return next.listening.some((s) => p.listening.includes(s.group)
+        && overlaps(t, parseTime(s.time), PIANO_MINUTES, LISTENING_MINUTES))
+      || next.piano.some((s) => s !== slot && s !== except && p.pianoSlots.includes(s.id)
+        && overlaps(t, parseTime(s.time), PIANO_MINUTES, PIANO_MINUTES));
   };
 
   const addSlot = () => {
@@ -354,31 +386,42 @@ export function autoAssignPiano(data, opts, settings = DEFAULT_SETTINGS) {
     return slot;
   };
 
-  for (const { p } of todo) {
+  for (const unit of todo) {
+    const { p, group } = unit;
     const open = next.piano
       .map((slot, index) => ({ slot, index, members: pianoMembers(next, slot) }))
-      .filter((x) => x.members.length < perSlot);
+      .filter((x) => x.members.length < perSlot && !p.pianoSlots.includes(x.slot.id));
     const score = (x) => {
-      const same = x.members.some((m) => m.pianoGroup === p.pianoGroup);
+      const same = x.members.some((m) => {
+        const g = why.get(`${x.slot.id}|${m.sid}`);
+        return g ? g === group : m.pianoGroups.includes(group);
+      });
       const empty = x.members.length === 0;
       return (busy(p, x.slot) ? 1000 : 0) + (same ? 0 : empty ? 100 : 200) + x.index;
     };
     open.sort((a, b) => score(a) - score(b));
-    p.pianoSlot = (open[0]?.slot || addSlot()).id;
+    unit.slot = open[0]?.slot || addSlot();
+    p.pianoSlots.push(unit.slot.id);
+    why.set(`${unit.slot.id}|${p.sid}`, group);
   }
 
-  // 그래도 청음과 겹치면, 겹치지 않는 조의 학생과 맞바꿉니다
-  for (const { p } of todo) {
-    const mine = next.piano.find((s) => s.id === p.pianoSlot);
+  // 그래도 겹치면, 겹치지 않는 조의 학생과 맞바꿉니다
+  const swap = (p, from, to) => { p.pianoSlots = p.pianoSlots.map((id) => (id === from.id ? to.id : id)); };
+  for (const unit of todo) {
+    const { p, slot: mine } = unit;
     if (!busy(p, mine)) continue;
     const others = todo
-      .map((t) => t.p)
-      .filter((q) => {
-        const theirs = next.piano.find((s) => s.id === q.pianoSlot);
-        return theirs !== mine && !busy(p, theirs) && !busy(q, mine);
-      })
-      .sort((a, b) => (b.pianoGroup === p.pianoGroup) - (a.pianoGroup === p.pianoGroup));
-    if (others.length) [p.pianoSlot, others[0].pianoSlot] = [others[0].pianoSlot, p.pianoSlot];
+      .filter((v) => v.p !== p && v.slot !== mine
+        && !p.pianoSlots.includes(v.slot.id) && !v.p.pianoSlots.includes(mine.id)
+        && !busy(p, v.slot, mine) && !busy(v.p, mine, v.slot))
+      .sort((a, b) => (b.group === unit.group) - (a.group === unit.group));
+    const v = others[0];
+    if (!v) continue;
+    const theirs = v.slot;
+    swap(p, mine, theirs);
+    swap(v.p, theirs, mine);
+    unit.slot = theirs;
+    v.slot = mine;
   }
   return next;
 }
@@ -391,7 +434,7 @@ export function examStats(data) {
     total: ps.length,
     seated: ps.filter((p) => p.seat).length,
     listening: ps.filter((p) => p.listening.length).length,
-    piano: ps.filter((p) => p.pianoSlot).length,
+    piano: ps.filter((p) => p.pianoSlots.length).length,
   };
 }
 
@@ -402,10 +445,43 @@ export function seatLabel(seat) {
   return `${area}방`;
 }
 
+const DOW = (iso) => `${shortDate(iso)} ${weekday(iso)}`;
+
+/** 학생이 찾아가기 쉬운 자리 설명 */
+export function seatGuide(seat) {
+  if (!seat) return '';
+  const [area, idx] = seat.split('-');
+  if (!area.startsWith('d')) return `${area}방`;
+  const desk = Number(area.slice(1));
+  return `가운데 책상 ${desk < 4 ? '윗줄' : '아랫줄'} 왼쪽에서 ${(desk % 4) + 1}번째 (${Number(idx) ? '오른쪽' : '왼쪽'} 자리)`;
+}
+
+/** 학생 한 명의 개인 일정표 (카카오톡용) */
+export function studentText(exam, sid) {
+  const { data } = exam;
+  const p = data.participants.find((q) => q.sid === sid);
+  if (!p) return '';
+  const sessions = [
+    ...data.listening.filter((s) => p.listening.includes(s.group))
+      .map((s) => ({ time: s.time, label: sessionLabel('청음', s.group, s.time, s.room), note: s.note })),
+    ...data.piano.filter((s) => p.pianoSlots.includes(s.id))
+      .map((s) => ({ time: s.time, label: sessionLabel('피아노', s.name, s.time, slotPlace(data, s)), note: '' })),
+  ];
+  const at = (s) => parseTime(s.time) ?? Infinity;
+  sessions.sort((a, b) => (at(a) === at(b) ? 0 : at(a) - at(b)));
+
+  const lines = [`[ELMU] ${exam.title} (${DOW(exam.exam_date)})`, `${p.name} 학생 일정`, ''];
+  if (p.seat) lines.push(`작곡·화성학 자리 : ${seatGuide(p.seat)}`);
+  for (const s of sessions) lines.push(s.note ? `${s.label}  ※ ${s.note}` : s.label);
+  if (!p.seat && !sessions.length) lines.push('아직 정해진 일정이 없습니다.');
+  if (data.notice) lines.push('', data.notice);
+  return lines.join('\n');
+}
+
 /** 카카오톡 등에 붙여넣기 위한 텍스트 */
 export function examText(exam) {
   const { data } = exam;
-  const lines = [`[ELMU] ${exam.title} (${shortDate(exam.exam_date)} ${weekday(exam.exam_date)})`, ''];
+  const lines = [`[ELMU] ${exam.title} (${DOW(exam.exam_date)})`, ''];
   for (const s of data.listening) {
     const m = listeningMembers(data, s);
     if (!m.length) continue;

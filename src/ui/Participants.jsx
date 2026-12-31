@@ -1,7 +1,7 @@
 import { useState } from 'preact/hooks';
-import { Icon, Modal, Segmented, Toggle, GroupChips, isEnter } from './common.jsx';
+import { Icon, Modal, Segmented, Toggle, GroupChips, PickGroups, copyText, isEnter } from './common.jsx';
 import { StudentFields, PasteFields, usePaste, emptyForm } from './StudentForms.jsx';
-import { addParticipants, removeParticipants, todayISO, blankStudent } from '../lib/model.js';
+import { addParticipants, removeParticipants, todayISO, blankStudent, studentText } from '../lib/model.js';
 
 const toggleIn = (list, v) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
 
@@ -68,7 +68,7 @@ function AddModal({ app, data, edit, onClose }) {
             {candidates.map((s) => (
               <label key={s.id} class={`pick${picked.includes(s.id) ? ' on' : ''}`}>
                 <input type="checkbox" checked={picked.includes(s.id)} onChange={() => setPicked(toggleIn(picked, s.id))} />
-                <span><b>{s.name}</b><small>{[s.grade, s.gender, s.pianoGroup, ...s.listeningGroups].filter(Boolean).join(' ')}</small></span>
+                <span><b>{s.name}</b><small>{[s.grade, s.gender, ...s.pianoGroups, ...s.listeningGroups].filter(Boolean).join(' ')}</small></span>
               </label>
             ))}
           </div>
@@ -91,7 +91,7 @@ function ImportModal({ app, exam, edit, onClose }) {
   const run = () => {
     // 지난 회차에서 지정했던 청음·피아노 그룹을 그대로 가져옵니다
     edit((d) => addParticipants(d, incoming.map((p) => ({
-      ...roster.get(p.sid), listeningGroups: p.listening, pianoGroup: p.pianoGroup,
+      ...roster.get(p.sid), listeningGroups: p.listening, pianoGroups: p.pianoGroups,
     }))));
     app.toast(`${incoming.length}명을 불러왔습니다.`);
     onClose();
@@ -169,9 +169,10 @@ export function Participants({ app, exam, edit }) {
   const [sort, setSort] = useState('added');
   const [sync, setSync] = useState(exam.exam_date >= todayISO());
   const [bulkGroup, setBulkGroup] = useState('');
+  const [bulkPiano, setBulkPiano] = useState('');
 
   let rows = data.participants.filter((p) => (!query || p.name.includes(query.trim()))
-    && (!filter || p.listening.includes(filter) || p.pianoGroup === filter || p.grade === filter || p.gender === filter));
+    && (!filter || p.listening.includes(filter) || p.pianoGroups.includes(filter) || p.grade === filter || p.gender === filter));
   if (sort === 'name') rows = [...rows].sort((a, b) => a.name.localeCompare(b.name, 'ko'));
   if (sort === 'grade') {
     const g = (p) => { const i = settings.grades.indexOf(p.grade); return i < 0 ? 99 : i; };
@@ -194,7 +195,7 @@ export function Participants({ app, exam, edit }) {
       if ('grade' in patch) roster.grade = patch.grade;
       if ('gender' in patch) roster.gender = patch.gender;
       if ('listening' in patch) roster.listeningGroups = patch.listening;
-      if ('pianoGroup' in patch) roster.pianoGroup = patch.pianoGroup;
+      if ('pianoGroups' in patch) roster.pianoGroups = patch.pianoGroups;
       if (Object.keys(roster).length) app.updateStudent(sid, roster, { skipExam: exam.id });
     }
   };
@@ -249,15 +250,14 @@ export function Participants({ app, exam, edit }) {
                 onClick={() => update(chosen, (p) => ({ listening: [...new Set([...p.listening, bulkGroup])] }))}>청음 추가</button>
               <button class="btn small" disabled={!bulkGroup}
                 onClick={() => update(chosen, (p) => ({ listening: p.listening.filter((g) => g !== bulkGroup) }))}>청음 빼기</button>
-              <select aria-label="피아노 일괄 지정" value="" onChange={(e) => {
-                const v = e.currentTarget.value;
-                if (v) update(chosen, () => ({ pianoGroup: v === '-' ? '' : v }));
-                e.currentTarget.value = '';
-              }}>
-                <option value="">피아노 지정</option>
-                <option value="-">없음</option>
+              <select aria-label="피아노 그룹 일괄" value={bulkPiano} onChange={(e) => setBulkPiano(e.currentTarget.value)}>
+                <option value="">피아노 그룹 고르기</option>
                 {settings.pianoGroups.map((g) => <option value={g}>{g}</option>)}
               </select>
+              <button class="btn small" disabled={!bulkPiano}
+                onClick={() => update(chosen, (p) => ({ pianoGroups: [...new Set([...p.pianoGroups, bulkPiano])] }))}>피아노 추가</button>
+              <button class="btn small" disabled={!bulkPiano}
+                onClick={() => update(chosen, (p) => ({ pianoGroups: p.pianoGroups.filter((g) => g !== bulkPiano) }))}>피아노 빼기</button>
               <select aria-label="학년 일괄 지정" value="" onChange={(e) => {
                 const v = e.currentTarget.value;
                 if (v) update(chosen, () => ({ grade: v }));
@@ -276,7 +276,7 @@ export function Participants({ app, exam, edit }) {
                 <tr>
                   <th><input type="checkbox" aria-label="모두 선택" checked={allShown}
                     onChange={() => setSelected(allShown ? [] : rows.map((p) => p.sid))} /></th>
-                  <th>이름</th><th>학년</th><th>성별</th><th>청음 (복수 선택)</th><th>피아노</th><th>체크</th><th />
+                  <th>이름</th><th>학년</th><th>성별</th><th>청음 (복수 선택)</th><th>피아노 (복수 선택)</th><th>체크</th><th />
                 </tr>
               </thead>
               <tbody>
@@ -304,13 +304,8 @@ export function Participants({ app, exam, edit }) {
                     </td>
                     <td><GroupChips label={`${p.name} 청음`} all={settings.listeningGroups} value={p.listening}
                       onToggle={(g) => update([p.sid], () => ({ listening: toggleIn(p.listening, g) }))} /></td>
-                    <td>
-                      <select aria-label={`${p.name} 피아노`} value={p.pianoGroup}
-                        onChange={(e) => update([p.sid], () => ({ pianoGroup: e.currentTarget.value }))}>
-                        <option value="">없음</option>
-                        {[...new Set([...settings.pianoGroups, p.pianoGroup].filter(Boolean))].map((g) => <option value={g}>{g}</option>)}
-                      </select>
-                    </td>
+                    <td><PickGroups label={`${p.name} 피아노`} all={settings.pianoGroups} value={p.pianoGroups}
+                      onChange={(v) => update([p.sid], () => ({ pianoGroups: v }))} /></td>
                     <td class="marks">
                       {[0, 1].map((i) => (
                         <button class={`mark m${i}${p.marks?.[i] ? ' on' : ''}`} aria-pressed={!!p.marks?.[i]}
@@ -318,7 +313,13 @@ export function Participants({ app, exam, edit }) {
                           onClick={() => update([p.sid], () => ({ marks: [0, 1].map((j) => (j === i ? !p.marks?.[j] : !!p.marks?.[j])) }))} />
                       ))}
                     </td>
-                    <td><button class="icon-btn" aria-label={`${p.name} 빼기`} onClick={() => remove([p.sid])}><Icon name="close" /></button></td>
+                    <td class="row-actions">
+                      <button class="icon-btn" aria-label={`${p.name} 개인 일정 복사`} title="개인 일정 복사" onClick={async () => {
+                        await copyText(studentText(exam, p.sid));
+                        app.toast(`${p.name} 학생 일정을 복사했습니다.`);
+                      }}><Icon name="copy" /></button>
+                      <button class="icon-btn" aria-label={`${p.name} 빼기`} onClick={() => remove([p.sid])}><Icon name="close" /></button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -340,7 +341,7 @@ export function Participants({ app, exam, edit }) {
                 ...q, name: patch.name.trim(), grade: patch.grade, gender: patch.gender, school: patch.school,
                 // 그룹을 바꾼 경우에만 이번 회차 지정을 갱신
                 listening: patch.listeningGroups.join() !== editingStudent.listeningGroups.join() ? patch.listeningGroups : p.listening,
-                pianoGroup: patch.pianoGroup !== editingStudent.pianoGroup ? patch.pianoGroup : p.pianoGroup,
+                pianoGroups: patch.pianoGroups.join() !== editingStudent.pianoGroups.join() ? patch.pianoGroups : p.pianoGroups,
               } : q)),
             }));
             await app.updateStudent(id, { ...patch, name: patch.name.trim() }, { skipExam: exam.id });

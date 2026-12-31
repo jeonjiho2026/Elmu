@@ -39,6 +39,7 @@ function ListEditor({ title, hint, items, onChange }) {
 export function Settings({ app }) {
   const { settings, store } = app;
   const [code, setCode] = useState('');
+  const [password, setPassword] = useState(['', '']);
   const set = (patch) => app.saveSettings({ ...settings, ...patch });
 
   const exportData = () => {
@@ -102,6 +103,27 @@ export function Settings({ app }) {
         </section>
 
         {store.mode === 'cloud' && (
+          <form class="card" onSubmit={async (e) => {
+            e.preventDefault();
+            if (password[0] !== password[1]) { app.toast('새 비밀번호 두 칸이 서로 다릅니다.'); return; }
+            try {
+              await store.changeMyPassword(password[0]);
+              setPassword(['', '']);
+              app.toast('내 비밀번호를 바꿨습니다.');
+            } catch (err) { app.toast(err.message); }
+          }}>
+            <header><h3>내 비밀번호</h3></header>
+            {['새 비밀번호 (8자 이상)', '새 비밀번호 한 번 더'].map((label, i) => (
+              <label class="field">{label}
+                <input type="password" autocomplete="new-password" required minLength={8} value={password[i]}
+                  onInput={(e) => { const v = e.currentTarget.value; setPassword((old) => old.map((x, j) => (j === i ? v : x))); }} />
+              </label>
+            ))}
+            <button class="btn">비밀번호 바꾸기</button>
+          </form>
+        )}
+
+        {app.isAdmin && (
           <section class="card">
             <header><h3>접속 코드</h3></header>
             <p class="hint">새 선생님이 계정을 만들 때 필요한 코드입니다. 지금 코드는 보안상 표시되지 않습니다. 새 코드를 정하면 이전 코드는 사용할 수 없습니다.</p>

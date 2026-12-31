@@ -9,15 +9,15 @@ const PEOPLE = [
   ['김하늘', '고3', '여', ['고급'], '연대'], ['이도윤', '고3', '남', ['고급'], '연대'],
   ['박서아', '고2', '여', ['중급'], '이대'], ['최준서', '고2', '남', ['중급'], '한양대'],
   ['정유나', '고3', '여', ['고급', '숙대'], '숙대'], ['강민재', '고1', '남', ['초급'], '경희대'],
-  ['윤지우', '고2', '여', ['고급'], '이대'], ['임시우', '고1', '남', ['초급'], '중앙대'],
+  ['윤지우', '고2', '여', ['고급'], ['이대', '연대']], ['임시우', '고1', '남', ['초급'], '중앙대'],
   ['한예린', '고3', '여', ['고급', '숙대'], '숙대'], ['오태윤', '고2', '남', ['중급'], '경희대'],
   ['서다인', '고1', '여', ['초급'], '한양대'], ['신우진', '고3', '남', ['고급'], '서울대'],
   ['문채원', 'N수', '여', ['고급'], '연대'],
 ];
 
 export function demoSeed() {
-  const students = PEOPLE.map(([name, grade, gender, listeningGroups, pianoGroup]) => ({
-    id: uid(), name, grade, gender, school: '', phone: '', listeningGroups, pianoGroup, memo: '',
+  const students = PEOPLE.map(([name, grade, gender, listeningGroups, piano]) => ({
+    id: uid(), name, grade, gender, school: '', phone: '', listeningGroups, pianoGroups: [piano].flat(), memo: '',
   }));
   const today = parseDate(todayISO());
   const sunday = addDays(todayISO(), (7 - today.getDay()) % 7 || 7);

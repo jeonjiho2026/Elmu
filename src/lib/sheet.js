@@ -141,7 +141,7 @@ function scheduleBlocks(p, data, opts, k) {
   }));
   const pianoRows = data.piano.map((s) => ({
     label: `${sessionLabel('피아노', s.name, s.time, slotPlace(data, s))} :`,
-    names: pianoMembers(data, s).map((q) => (opts.showUniv && q.pianoGroup ? `${q.name}(${q.pianoGroup})` : q.name)),
+    names: pianoMembers(data, s).map((q) => (opts.showUniv && q.pianoGroups.length ? `${q.name}(${q.pianoGroups.join('·')})` : q.name)),
     note: '',
   }));
   const rows = [...listeningRows, ...pianoRows];
@@ -217,10 +217,8 @@ function rosterPages(exam, opts, measure) {
     },
     {
       title: '피아노', x: 766, w: 184,
-      get: (q) => {
-        const s = data.piano.find((t) => t.id === q.pianoSlot);
-        return s ? `${s.name}조${s.time ? ` ${s.time}` : ''}` : '';
-      },
+      get: (q) => data.piano.filter((s) => q.pianoSlots.includes(s.id))
+        .map((s) => `${s.name}조${s.time ? ` ${s.time}` : ''}`).join(', '),
     },
   ];
   const people = [...data.participants].sort((a, b) => a.name.localeCompare(b.name, 'ko'));

@@ -82,7 +82,10 @@ function keyRank(p, key, settings) {
       const ranks = p.listening.map((g) => pos(settings.listeningGroups, g));
       return [ranks.length ? Math.max(...ranks) : 999, [...p.listening].sort().join()];
     }
-    case 'piano': return [pos(settings.pianoGroups, p.pianoGroup), p.pianoGroup || ''];
+    case 'piano': {
+      const ranks = p.pianoGroups.map((g) => pos(settings.pianoGroups, g));
+      return [ranks.length ? Math.min(...ranks) : 999, [...p.pianoGroups].sort().join()];
+    }
     case 'school': return [p.school ? 0 : 999, p.school || ''];
     default: return [0, ''];
   }

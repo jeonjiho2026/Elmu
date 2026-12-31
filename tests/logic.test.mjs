@@ -110,7 +110,7 @@ test('지난 모의고사 불러오기: 그룹 유지, 신상은 최신 명부, 
   const roster = students(3);
   let src = m.addParticipants(m.newExamData(), roster);
   src.participants[0].listening = ['고급', '숙대'];
-  src.participants[0].pianoSlot = src.piano[1].id;
+  src.participants[0].pianoSlots = [src.piano[1].id, src.piano[2].id];
   src.participants[0].seat = 'd0-0';
   src.participants[0].marks = [true, true];
   src.piano[1].time = '7:20';
@@ -124,12 +124,12 @@ test('지난 모의고사 불러오기: 그룹 유지, 신상은 최신 명부, 
   assert.equal(p.grade, 'N수');
   assert.equal(p.seat, null);
   assert.deepEqual(p.marks, [false, false]);
-  assert.equal(p.pianoSlot, data.piano[1].id);
+  assert.deepEqual(p.pianoSlots, [data.piano[1].id, data.piano[2].id]);
   assert.notEqual(data.piano[1].id, src.piano[1].id);
   assert.equal(data.piano[1].time, '7:20');
 
   const only = m.copyExamData(src, later, { participants: true, schedule: false, seats: true }).data;
-  assert.equal(only.participants[0].pianoSlot, null);
+  assert.deepEqual(only.participants[0].pianoSlots, []);
   assert.equal(only.participants[0].seat, 'd0-0');
   assert.equal(only.piano[1].time, '');
 });
@@ -137,7 +137,7 @@ test('지난 모의고사 불러오기: 그룹 유지, 신상은 최신 명부, 
 test('붙여넣기 파싱', () => {
   const s = { ...settings, listeningGroups: ['초급', '중급', '고급', '숙대'] };
   const [a, b, c, d, e] = m.parseStudentLines('1. 홍길동 고2 남 중급,숙대 연대\n김영희\t고3\t여\t서울예고\n가나다. 라마바, 사아자', s);
-  assert.deepEqual([a.name, a.grade, a.gender, a.listeningGroups, a.pianoGroup], ['홍길동', '고2', '남', ['중급', '숙대'], '연대']);
+  assert.deepEqual([a.name, a.grade, a.gender, a.listeningGroups, a.pianoGroups], ['홍길동', '고2', '남', ['중급', '숙대'], ['연대']]);
   assert.deepEqual([b.name, b.grade, b.gender, b.school], ['김영희', '고3', '여', '서울예고']);
   assert.deepEqual([c.name, d.name, e.name], ['가나다', '라마바', '사아자']);
 });
@@ -147,10 +147,10 @@ test('시간 해석과 겹침', () => {
   assert.equal(m.parseTime('10:00'), 600);
   assert.equal(m.parseTime('없음'), null);
   assert.equal(m.formatTime(19 * 60 + 20), '7:20');
-  const data = exam(1, () => ({ listeningGroups: ['고급'], pianoGroup: '연대' }));
+  const data = exam(1, () => ({ listeningGroups: ['고급'], pianoGroups: ['연대'] }));
   data.listening[2].time = '7:00';
   data.piano[0].time = '7:20';
-  data.participants[0].pianoSlot = data.piano[0].id;
+  data.participants[0].pianoSlots = [data.piano[0].id];
   assert.equal(m.findConflicts(data).length, 1);
   data.piano[0].time = '7:40';
   assert.equal(m.findConflicts(data).length, 0);
@@ -158,17 +158,17 @@ test('시간 해석과 겹침', () => {
 
 test('피아노 자동 편성: 대학끼리, 정원, 청음 회피', () => {
   const univs = ['연대', '이대', '경희대'];
-  const data = exam(12, (i) => ({ pianoGroup: univs[i % 3], listeningGroups: i < 3 ? ['고급'] : [] }));
+  const data = exam(12, (i) => ({ pianoGroups: [univs[i % 3]], listeningGroups: i < 3 ? ['고급'] : [] }));
   data.listening[2].time = '7:00';
   const next = m.autoAssignPiano(data, { perSlot: 4, start: '7:00', interval: 20, reset: true });
-  assert.ok(next.participants.every((p) => p.pianoSlot));
+  assert.ok(next.participants.every((p) => p.pianoSlots.length === 1));
   for (const s of next.piano) assert.ok(m.pianoMembers(next, s).length <= 4);
   assert.equal(m.findConflicts(next).length, 0);
   assert.equal(next.piano[0].time, '7:00');
 
-  const many = m.autoAssignPiano(exam(20, () => ({ pianoGroup: '연대' })), { perSlot: 3, start: '7:00', interval: 20 });
+  const many = m.autoAssignPiano(exam(20, () => ({ pianoGroups: ['연대'] })), { perSlot: 3, start: '7:00', interval: 20 });
   assert.equal(many.piano.length, 7);
-  assert.ok(many.participants.every((p) => p.pianoSlot));
+  assert.ok(many.participants.every((p) => p.pianoSlots.length === 1));
 });
 
 test('다음 회차 날짜 제안', () => {
@@ -177,7 +177,7 @@ test('다음 회차 날짜 제안', () => {
 });
 
 test('인쇄물: 이름이 모두 들어가고 많으면 페이지가 늘어난다', () => {
-  const data = exam(16, () => ({ listeningGroups: ['중급'], pianoGroup: '연대' }));
+  const data = exam(16, () => ({ listeningGroups: ['중급'], pianoGroups: ['연대'] }));
   data.participants = autoArrange(data, settings, rng()).participants;
   const e = { title: '<테스트> & 시험', exam_date: '2026-12-13', data };
   const pages = buildSheet(e, settings, { roster: true });
@@ -296,4 +296,71 @@ test('기본 방은 모든 그룹에 적히고, 불러오기에서는 따로 적
   for (const s of old.piano) delete s.place;
   assert.equal(m.slotPlace(old, old.piano[0]), '지하');
   assert.ok(m.copyExamData(old, [], { schedule: true }, now).data.piano.every((s) => s.place === 'G'));
+});
+
+test('피아노 여러 그룹: 그룹 수만큼 다른 조, 정원과 겹침 지키기', () => {
+  for (let seed = 1; seed <= 30; seed++) {
+    const r = rng(seed * 7 + 3);
+    const univs = ['연대', '이대', '경희대', '숙대'];
+    const data = exam(12, () => {
+      const first = Math.floor(r() * 4);
+      const n = r() < 0.4 ? 2 : 1;
+      return { pianoGroups: univs.slice(first, first + n), listeningGroups: r() < 0.3 ? ['고급'] : [] };
+    });
+    data.listening[2].time = '7:00';
+    const next = m.autoAssignPiano(data, { perSlot: 3, start: '7:00', interval: 20, reset: true });
+    for (const p of next.participants) {
+      assert.equal(p.pianoSlots.length, p.pianoGroups.length, `seed=${seed}`);
+      assert.equal(new Set(p.pianoSlots).size, p.pianoSlots.length);
+    }
+    for (const slot of next.piano) assert.ok(m.pianoMembers(next, slot).length <= 3, `seed=${seed}`);
+    assert.equal(m.findConflicts(next).length, 0, `seed=${seed}`);
+  }
+  // 다시 누르지 않고 이어서 편성하면 모자란 만큼만 채웁니다
+  const one = m.autoAssignPiano(exam(1, () => ({ pianoGroups: ['연대', '이대'] })), { perSlot: 3, start: '7:00', interval: 20 });
+  const again = m.autoAssignPiano(one, { perSlot: 3, start: '7:00', interval: 20 });
+  assert.deepEqual(again.participants[0].pianoSlots, one.participants[0].pianoSlots);
+});
+
+test('예전 데이터(피아노 한 개)를 그대로 읽는다', () => {
+  const old = { participants: [{ sid: 'a', name: '가', listening: [], pianoGroup: '연대', pianoSlot: 'x' }, { sid: 'b', name: '나', pianoGroup: '', pianoSlot: null }] };
+  const [a, b] = m.normalizeData(old).participants;
+  assert.deepEqual([a.pianoGroups, a.pianoSlots], [['연대'], ['x']]);
+  assert.deepEqual([b.pianoGroups, b.pianoSlots, b.listening], [[], [], []]);
+  assert.ok(!('pianoGroup' in a) && !('pianoSlot' in a));
+  assert.deepEqual(m.normalizeData(m.normalizeData(old)), m.normalizeData(old));
+  assert.deepEqual(m.normalizeStudent({ name: '가', pianoGroup: '이대' }).pianoGroups, ['이대']);
+});
+
+test('학생 개인 일정표: 자리와 시간 순서대로, 다른 학생은 없음', () => {
+  const data = exam(2, (i) => ({ listeningGroups: i ? [] : ['고급'], pianoGroups: i ? [] : ['연대', '이대'] }));
+  data.listening[2].time = '6:00';
+  data.piano[0].time = '7:40';
+  data.piano[1].time = '5:00';
+  data.participants[0].pianoSlots = [data.piano[0].id, data.piano[1].id];
+  data.participants[0].seat = 'd6-1';
+  data.notice = '10분 전까지 입실';
+  const e = { title: '1월 3일 모의고사', exam_date: '2027-01-03', data };
+  assert.equal(m.studentText(e, 's0'), [
+    '[ELMU] 1월 3일 모의고사 (1/3 일)',
+    '학생00 학생 일정',
+    '',
+    '작곡·화성학 자리 : 가운데 책상 아랫줄 왼쪽에서 3번째 (오른쪽 자리)',
+    '피아노 (B/5:00/지하)',
+    '청음 (고급/6:00/B)',
+    '피아노 (A/7:40/지하)',
+    '',
+    '10분 전까지 입실',
+  ].join('\n'));
+  assert.ok(m.studentText(e, 's1').includes('아직 정해진 일정이 없습니다.'));
+  assert.ok(!m.studentText(e, 's0').includes('학생01'));
+});
+
+test('아이디 ↔ 로그인 이메일', async () => {
+  const a = await import('../src/lib/account.js');
+  assert.equal(a.toEmail(' Admin '), 'admin@elmu.invalid');
+  assert.equal(a.toEmail('a@b.com'), 'a@b.com');
+  assert.equal(a.toId('admin@elmu.invalid'), 'admin');
+  assert.equal(a.toId('a@b.com'), 'a@b.com');
+  assert.ok(a.validId('teacher.01') && !a.validId('ab') && !a.validId('선생님') && !a.validId('a@b.com'));
 });

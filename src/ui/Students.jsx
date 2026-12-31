@@ -97,7 +97,7 @@ export function Students({ app }) {
                   <td>{s.grade}</td>
                   <td>{s.gender && <span class={`gender g-${s.gender}`}>{s.gender}</span>}</td>
                   <td>{s.listeningGroups.join(', ')}</td>
-                  <td>{s.pianoGroup}</td>
+                  <td>{s.pianoGroups.join(', ')}</td>
                   <td>{s.school}</td>
                   <td>{s.phone}</td>
                   <td>{joined.get(s.id) || 0}회</td>
