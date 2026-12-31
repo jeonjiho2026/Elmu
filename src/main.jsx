@@ -11,6 +11,7 @@ import { ExamList } from './ui/ExamList.jsx';
 import { Workspace } from './ui/Workspace.jsx';
 import { Students } from './ui/Students.jsx';
 import { Settings } from './ui/Settings.jsx';
+import { Guide, chapterFor } from './ui/Guide.jsx';
 
 const MODE_KEY = 'elmu-mode';
 const readMode = () => { try { return localStorage.getItem(MODE_KEY); } catch { return null; } };
@@ -36,6 +37,7 @@ function Shell({ store, account, onExit }) {
   const [loadError, setLoadError] = useState('');
   const [toast, setToast] = useState(null);
   const [dialog, setDialog] = useState(null);
+  const [guide, setGuide] = useState(null); // 열려 있으면 처음 보여 줄 장
   const [page, id, tab] = useHashRoute();
 
   const notify = (message) => setToast({ message, key: Date.now() });
@@ -221,6 +223,9 @@ function Shell({ store, account, onExit }) {
           ))}
         </nav>
         <div class="rail-foot">
+          <button type="button" class="guide-btn" aria-label="사용 안내" title="사용 안내" onClick={() => setGuide(chapterFor(page, tab))}>
+            <Icon name="info" size={20} /><span>사용 안내</span>
+          </button>
           <span class={`mode ${store.mode}`}>{store.mode === 'demo' ? '체험 모드' : `${account.id}${admin ? ' (관리자)' : ''}`}</span>
           <button class="link" onClick={onExit}><Icon name="logout" size={15} />{store.mode === 'demo' ? '체험 끝내기' : '로그아웃'}</button>
         </div>
@@ -250,6 +255,7 @@ function Shell({ store, account, onExit }) {
           </>
         }><p>{dialog.body}</p></Modal>
       )}
+      {guide && <Guide start={guide} onClose={() => setGuide(null)} />}
       <div class="toast-zone" aria-live="polite">{toast && <div class="toast" key={toast.key}>{toast.message}</div>}</div>
     </div>
   );

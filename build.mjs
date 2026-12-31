@@ -12,7 +12,7 @@ const js = await build({
   jsxImportSource: 'preact',
   charset: 'utf8',
   legalComments: 'none',
-  loader: { '.png': 'dataurl' },
+  loader: { '.png': 'dataurl', '.webp': 'dataurl' },
   define: { 'process.env.NODE_ENV': '"production"' },
   write: false,
 });

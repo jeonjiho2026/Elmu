@@ -21,6 +21,7 @@ const PATHS = {
   shuffle: 'M16 4h4v4M4 20L20 4M20 16v4h-4M14 14l6 6M4 4l5 5',
   check: 'M5 12l5 5L20 7',
   logout: 'M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10',
+  info: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5M12 8h.01',
   key: 'M8 19a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM11 12l8-8M16 7l3 3M13 10l2 2',
 };
 

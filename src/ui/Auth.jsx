@@ -1,5 +1,6 @@
 import { useState } from 'preact/hooks';
-import { Logo, Segmented } from './common.jsx';
+import { Icon, Logo, Segmented } from './common.jsx';
+import { Guide } from './Guide.jsx';
 import { ID_HINT, loginPrefs, rememberId, setAutoLogin, validId } from '../lib/account.js';
 
 export function AuthScreen({ store, needsCode, onDone, onDemo }) {
@@ -12,6 +13,7 @@ export function AuthScreen({ store, needsCode, onDone, onDemo }) {
   const [autoLogin, setAuto] = useState(prefs.autoLogin);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [guide, setGuide] = useState(false);
 
   const submit = async (e) => {
     e.preventDefault();
@@ -37,6 +39,8 @@ export function AuthScreen({ store, needsCode, onDone, onDemo }) {
 
   return (
     <main class="auth">
+      <button type="button" class="btn auth-guide" onClick={() => setGuide(true)}><Icon name="info" />사용 안내</button>
+      {guide && <Guide start="start" onClose={() => setGuide(false)} />}
       <form class="auth-card" onSubmit={submit}>
         <Logo width={250} />
         <h1>모의고사 관리</h1>
